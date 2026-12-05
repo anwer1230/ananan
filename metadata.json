@@ -1,0 +1,6 @@
+{
+  "name": "EDF Real-Time Scheduler Workbench",
+  "description": "Production execution workbench for Earliest-Deadline-First (EDF) multi-CPU real-time job scheduling with live Python execution, Gantt chart PNG rendering, and multi-page PDF report generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
