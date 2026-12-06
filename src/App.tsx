@@ -794,14 +794,14 @@ export default function App() {
                         showNotification(
                           isAr
                             ? 'مشروع نظم التشغيل: جدولة 10 مهام زمن حقيقي بخوارزمية EDF على 3 معالجات متماثلة مع توليد g_1.png و g_2.png وتقرير PDF من 7 صفحات (بما في ذلك صفحة الغلاف).'
-                            : 'OS Mini Project: Real-time EDF scheduling for 10 jobs on 3 identical CPUs with real Python execution, PNG charts, and 7-page PDF deliverable (including cover page).',
+                            : 'OS Project: Real-time EDF scheduling for 10 jobs on 3 identical CPUs with real Python execution, PNG charts, and 7-page PDF deliverable (including cover page).',
                           'info'
                         );
                         setOpenMenu(null);
                       }}
                       className="w-full px-3 py-1.5 text-start hover:bg-edf-surface flex items-center justify-between cursor-pointer"
                     >
-                      <span>{isAr ? 'حول مشروع EDF' : 'About EDF Mini Project'}</span>
+                      <span>{isAr ? 'حول مشروع EDF' : 'About EDF Project'}</span>
                       <span className="text-[11px] text-edf-muted font-mono-tabular">OS</span>
                     </button>
                     <button
@@ -1293,7 +1293,7 @@ export default function App() {
                         <div className="font-semibold text-edf-navy">
                           {isAr
                             ? 'مشروع نظم التشغيل: جدولة مهام الزمن الحقيقي (EDF) على 3 معالجات متماثلة'
-                            : 'Operating Systems Mini Project: Scheduling Real-Time Jobs with EDF on 3 CPUs'}
+                            : 'Operating Systems Project: Scheduling Real-Time Jobs with EDF on 3 CPUs'}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">

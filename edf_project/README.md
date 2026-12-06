@@ -1,4 +1,4 @@
-# Operating Systems Mini Project: Scheduling Real-Time Jobs with EDF
+# Operating Systems Project: Scheduling Real-Time Jobs with EDF
 
 ## Problem Statement
 Schedule 10 real-time jobs (`j1`..`j10`) on **3 identical CPUs** using **Earliest-Deadline First (EDF)**, assigning each job to the **first available CPU**.
