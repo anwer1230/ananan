@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { extractText } from 'unpdf';
@@ -88,6 +89,44 @@ const ZEROGPT_DETECT_URL = 'https://api.zerogpt.com/api/detect/detectText';
 const INTENTA_JOBS_URL = 'https://api.intenta.ai/api/v1/public/humanizer/jobs';
 const GETSOLVED_AUTH_URL = 'https://getsolved.ai/graphql/ai_tool';
 const GETSOLVED_DETECT_URL = 'https://wrtools-api.es-tech.co/graphql/ai_call';
+
+// Short-TTL cache + in-flight deduplication to prevent redundant bursts / 429 rate limits
+const CACHE_FRESH_MS = 120_000; // 2 minutes fresh cache for identical document text
+const CACHE_STALE_429_MS = 15 * 60_000; // 15 minutes fallback only if upstream returns 429
+const resultCache = new Map<string, { storedAt: number; result: SingleDetectorResult }>();
+const inFlightChecks = new Map<string, Promise<SingleDetectorResult>>();
+
+function cacheKeyFor(detector: DetectorId, text: string): string {
+  const hash = crypto.createHash('sha256').update(text).digest('hex');
+  return `${detector}::${hash}`;
+}
+
+function getFreshCached(key: string): SingleDetectorResult | null {
+  const entry = resultCache.get(key);
+  if (!entry || !entry.result.ok) return null;
+  if (Date.now() - entry.storedAt <= CACHE_FRESH_MS) {
+    return entry.result;
+  }
+  return null;
+}
+
+function getStale429Cached(key: string): SingleDetectorResult | null {
+  const entry = resultCache.get(key);
+  if (!entry || !entry.result.ok) return null;
+  if (Date.now() - entry.storedAt <= CACHE_STALE_429_MS) {
+    return entry.result;
+  }
+  return null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('429') || msg.includes('RATE_LIMIT_EXCEEDED') || msg.toLowerCase().includes('too many requests');
+}
 
 function countWords(text: string): number {
   const cleaned = text.trim();
@@ -203,38 +242,56 @@ interface ZeroGptApiData {
 }
 
 async function callZeroGptSingle(text: string): Promise<ZeroGptApiData> {
-  const res = await fetch(ZEROGPT_DETECT_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: 'https://www.zerogpt.com',
-      Referer: 'https://www.zerogpt.com/',
-      'User-Agent': BROWSER_UA,
-    },
-    body: JSON.stringify({ input_text: text }),
-    signal: AbortSignal.timeout(25000),
-  });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(ZEROGPT_DETECT_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://www.zerogpt.com',
+          Referer: 'https://www.zerogpt.com/',
+          'User-Agent': BROWSER_UA,
+        },
+        body: JSON.stringify({ input_text: text }),
+        signal: AbortSignal.timeout(30000),
+      });
 
-  if (!res.ok) {
-    throw new Error(`ZeroGPT HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`ZeroGPT HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as { success?: boolean; message?: string; data?: ZeroGptApiData };
+      if (!json?.data && json?.success === false) {
+        throw new Error(json.message || 'ZeroGPT returned an error');
+      }
+      return json.data || {};
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await sleep(900);
+      }
+    }
   }
-  const json = (await res.json()) as { success?: boolean; message?: string; data?: ZeroGptApiData };
-  if (!json?.data && json?.success === false) {
-    throw new Error(json.message || 'ZeroGPT returned an error');
-  }
-  return json.data || {};
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-export async function runZeroGptCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+async function executeZeroGptCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
   const startedAt = Date.now();
   try {
-    const [fullData, segmentResults] = await Promise.all([
-      callZeroGptSingle(doc.fullText),
-      runWithConcurrency(doc.segments, 4, async (seg) => {
-        const d = await callZeroGptSingle(seg.text);
-        return { seg, d };
-      }),
-    ]);
+    // Run full-document scan first, then gentle per-page scans so partial segment errors never fail the run
+    const fullData = await callZeroGptSingle(doc.fullText);
+
+    const segmentResults =
+      doc.segments.length <= 1
+        ? [{ seg: doc.segments[0], d: fullData, failed: false }]
+        : await runWithConcurrency(doc.segments, 2, async (seg) => {
+            try {
+              const d = await callZeroGptSingle(seg.text);
+              return { seg, d, failed: false };
+            } catch {
+              return { seg, d: {} as ZeroGptApiData, failed: true };
+            }
+          });
 
     const overallScore = Number((fullData.fakePercentage ?? 0).toFixed(2));
     const humanScore = Number(Math.max(0, Math.min(100, 100 - overallScore)).toFixed(2));
@@ -259,24 +316,26 @@ export async function runZeroGptCheck(doc: DocumentExtractResult): Promise<Singl
       });
     };
 
-    const pageBreakdown: PageDetectionBreakdown[] = segmentResults.map(({ seg, d }) => {
-      const pScore = Number((d.fakePercentage ?? 0).toFixed(2));
-      const hList = Array.isArray(d.h) ? d.h : [];
-      const hiList = Array.isArray(d.hi) ? d.hi : [];
-      for (const s of hList) {
-        addFlag(seg.page, seg.label, s, pScore > 0 ? pScore : 100, 'Flagged by ZeroGPT AI detector (primary highlight)');
-      }
-      for (const s of hiList) {
-        addFlag(seg.page, seg.label, s, pScore > 0 ? pScore : 75, 'Flagged by ZeroGPT secondary highlight');
-      }
-      return {
-        page: seg.page,
-        label: seg.label,
-        wordCount: d.textWords ?? countWords(seg.text),
-        score: pScore,
-        flaggedCount: hList.length + hiList.length,
-      };
-    });
+    const pageBreakdown: PageDetectionBreakdown[] = segmentResults
+      .filter((x) => !x.failed)
+      .map(({ seg, d }) => {
+        const pScore = Number((d.fakePercentage ?? 0).toFixed(2));
+        const hList = Array.isArray(d.h) ? d.h : [];
+        const hiList = Array.isArray(d.hi) ? d.hi : [];
+        for (const s of hList) {
+          addFlag(seg.page, seg.label, s, pScore > 0 ? pScore : 100, 'Flagged by ZeroGPT AI detector (primary highlight)');
+        }
+        for (const s of hiList) {
+          addFlag(seg.page, seg.label, s, pScore > 0 ? pScore : 75, 'Flagged by ZeroGPT secondary highlight');
+        }
+        return {
+          page: seg.page,
+          label: seg.label,
+          wordCount: d.textWords ?? countWords(seg.text),
+          score: pScore,
+          flaggedCount: hList.length + hiList.length,
+        };
+      });
 
     // Also include any full-document flagged sentence that wasn't caught at page granularity
     const fullH = [...(Array.isArray(fullData.h) ? fullData.h : []), ...(Array.isArray(fullData.hi) ? fullData.hi : [])];
@@ -330,6 +389,25 @@ export async function runZeroGptCheck(doc: DocumentExtractResult): Promise<Singl
   }
 }
 
+export async function runZeroGptCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+  const key = cacheKeyFor('zerogpt', doc.fullText);
+  const cached = getFreshCached(key);
+  if (cached) return cached;
+
+  const existing = inFlightChecks.get(key);
+  if (existing) return existing;
+
+  const p = executeZeroGptCheck(doc)
+    .then((res) => {
+      if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
+      return res;
+    })
+    .finally(() => inFlightChecks.delete(key));
+
+  inFlightChecks.set(key, p);
+  return p;
+}
+
 // ============================================================================
 // 2. INTENTA REAL ENGINE (https://api.intenta.ai/api/v1/public/humanizer/jobs)
 // ============================================================================
@@ -344,98 +422,94 @@ interface IntentaJobResponse {
   detail?: string;
 }
 
-async function callIntentaSingle(text: string): Promise<IntentaJobResponse> {
-  const createRes = await fetch(INTENTA_JOBS_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: 'https://intenta.ai',
-      Referer: 'https://intenta.ai/',
-      'User-Agent': BROWSER_UA,
-    },
-    body: JSON.stringify({
-      input_text: text,
-      voice_preset: 'professor',
-    }),
-    signal: AbortSignal.timeout(20000),
-  });
-
-  if (!createRes.ok) {
-    const errText = await createRes.text().catch(() => '');
-    throw new Error(`Intenta HTTP ${createRes.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`);
-  }
-
-  const job = (await createRes.json()) as IntentaJobResponse;
-  if (!job.job_id || !job.job_token) {
-    throw new Error(job.detail || 'Intenta did not return a valid job handle');
-  }
-
-  if (typeof job.initial_score === 'number') {
-    return job;
-  }
-
-  const pollUrl = `${INTENTA_JOBS_URL}/${encodeURIComponent(job.job_id)}`;
-  for (let attempt = 0; attempt < 22; attempt++) {
-    await new Promise((r) => setTimeout(r, 550));
-    const pollRes = await fetch(pollUrl, {
+async function callIntentaSingle(text: string, max429Retries = 1): Promise<IntentaJobResponse> {
+  let attempt = 0;
+  while (true) {
+    const createRes = await fetch(INTENTA_JOBS_URL, {
+      method: 'POST',
       headers: {
+        'Content-Type': 'application/json',
         Origin: 'https://intenta.ai',
         Referer: 'https://intenta.ai/',
         'User-Agent': BROWSER_UA,
-        'X-Job-Token': job.job_token,
       },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!pollRes.ok) continue;
-    const polled = (await pollRes.json()) as IntentaJobResponse;
-    if (typeof polled.initial_score === 'number' || polled.status === 'ready' || polled.status === 'completed') {
-      return polled;
-    }
-    if (polled.status === 'failed' || polled.status === 'error') {
-      throw new Error(polled.detail || 'Intenta analysis job failed');
-    }
-  }
-
-  throw new Error('Intenta analysis timed out while polling job result');
-}
-
-function splitParagraphBlocks(text: string): string[] {
-  const lines = text
-    .split(/\n+/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  const blocks: string[] = [];
-  let buf = '';
-  for (const line of lines) {
-    const candidate = buf ? `${buf}\n${line}` : line;
-    if (candidate.length >= 160) {
-      blocks.push(candidate);
-      buf = '';
-    } else {
-      buf = candidate;
-    }
-  }
-  if (buf) {
-    if (blocks.length > 0 && buf.length < 70) {
-      blocks[blocks.length - 1] = `${blocks[blocks.length - 1]}\n${buf}`;
-    } else {
-      blocks.push(buf);
-    }
-  }
-  return blocks.filter((b) => b.length >= 45);
-}
-
-export async function runIntentaCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
-  const startedAt = Date.now();
-  try {
-    const [fullRes, segResults] = await Promise.all([
-      callIntentaSingle(doc.fullText),
-      runWithConcurrency(doc.segments, 3, async (seg) => {
-        const res = await callIntentaSingle(seg.text);
-        return { seg, res };
+      body: JSON.stringify({
+        input_text: text,
+        voice_preset: 'professor',
       }),
-    ]);
+      signal: AbortSignal.timeout(18000),
+    });
+
+    if (createRes.status === 429 && attempt < max429Retries) {
+      attempt++;
+      const retryAfterSec = Number(createRes.headers.get('retry-after') || '0');
+      const waitMs = Math.min(4500, Math.max(2200, retryAfterSec > 0 ? retryAfterSec * 1000 : 2500 * attempt));
+      await sleep(waitMs);
+      continue;
+    }
+
+    if (!createRes.ok) {
+      const errText = await createRes.text().catch(() => '');
+      throw new Error(`Intenta HTTP ${createRes.status}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+    }
+
+    const job = (await createRes.json()) as IntentaJobResponse;
+    if (!job.job_id || !job.job_token) {
+      throw new Error(job.detail || 'Intenta did not return a valid job handle');
+    }
+
+    if (typeof job.initial_score === 'number') {
+      return job;
+    }
+
+    const pollUrl = `${INTENTA_JOBS_URL}/${encodeURIComponent(job.job_id)}`;
+    for (let pollAttempt = 0; pollAttempt < 18; pollAttempt++) {
+      await sleep(550);
+      const pollRes = await fetch(pollUrl, {
+        headers: {
+          Origin: 'https://intenta.ai',
+          Referer: 'https://intenta.ai/',
+          'User-Agent': BROWSER_UA,
+          'X-Job-Token': job.job_token,
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!pollRes.ok) continue;
+      const polled = (await pollRes.json()) as IntentaJobResponse;
+      if (typeof polled.initial_score === 'number' || polled.status === 'ready' || polled.status === 'completed') {
+        return polled;
+      }
+      if (polled.status === 'failed' || polled.status === 'error') {
+        throw new Error(polled.detail || 'Intenta analysis job failed');
+      }
+    }
+
+    throw new Error('Intenta analysis timed out while polling job result');
+  }
+}
+
+async function executeIntentaCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+  const startedAt = Date.now();
+  const key = cacheKeyFor('intenta', doc.fullText);
+
+  try {
+    // Step 1: Always run ONE full-document check first (matches intenta.ai/ai-detector directly)
+    let fullRes: IntentaJobResponse | null = null;
+    try {
+      fullRes = await callIntentaSingle(doc.fullText, 2);
+    } catch (err) {
+      if (isRateLimitError(err)) {
+        const stale = getStale429Cached(key);
+        if (stale) {
+          return {
+            ...stale,
+            checkedAt: new Date().toISOString(),
+            durationMs: Date.now() - startedAt,
+          };
+        }
+      }
+      throw err;
+    }
 
     const overallScore = Number((fullRes.initial_score ?? 0).toFixed(2));
     const humanScore = Number(Math.max(0, Math.min(100, 100 - overallScore)).toFixed(2));
@@ -443,87 +517,77 @@ export async function runIntentaCheck(doc: DocumentExtractResult): Promise<Singl
     const flaggedExcerpts: FlaggedExcerpt[] = [];
     const pageBreakdown: PageDetectionBreakdown[] = [];
 
-    // Inspect paragraphs inside any segment whose Intenta score > 0 so user sees exact flagged passages
-    const subTasks: Array<{ page: number; label: string; block: string }> = [];
-    for (const { seg, res } of segResults) {
-      const pScore = Number((res.initial_score ?? 0).toFixed(2));
-      let pageFlags = 0;
-
-      if (pScore > 0) {
-        const blocks = splitParagraphBlocks(seg.text);
-        if (blocks.length > 1) {
-          for (const b of blocks.slice(0, 4)) {
-            subTasks.push({ page: seg.page, label: seg.label, block: b });
-          }
-        } else {
-          pageFlags = 1;
-          flaggedExcerpts.push({
-            id: `intenta-p${seg.page}-1`,
-            detector: 'intenta',
-            page: seg.page,
-            pageLabel: seg.label,
-            text: seg.text,
-            score: pScore,
-            reasons: [`Intenta initial AI score: ${pScore}%`],
-          });
-        }
-      }
-
+    if (doc.segments.length <= 1) {
+      const seg = doc.segments[0];
       pageBreakdown.push({
         page: seg.page,
         label: seg.label,
         wordCount: countWords(seg.text),
-        score: pScore,
-        flaggedCount: pageFlags,
+        score: overallScore,
+        flaggedCount: overallScore > 0 ? 1 : 0,
       });
-    }
-
-    if (subTasks.length > 0) {
-      const blockResults = await runWithConcurrency(subTasks, 3, async (task) => {
-        try {
-          const r = await callIntentaSingle(task.block);
-          return { task, score: Number((r.initial_score ?? 0).toFixed(2)) };
-        } catch {
-          return { task, score: -1 };
-        }
-      });
-
-      const pageFlagCounts = new Map<number, number>();
-      for (const { task, score } of blockResults) {
-        if (score > 0) {
-          pageFlagCounts.set(task.page, (pageFlagCounts.get(task.page) || 0) + 1);
-          flaggedExcerpts.push({
-            id: `intenta-p${task.page}-${flaggedExcerpts.length + 1}`,
-            detector: 'intenta',
-            page: task.page,
-            pageLabel: task.label,
-            text: task.block,
-            score,
-            reasons: [`Intenta passage AI score: ${score}%`],
-          });
-        }
+      if (overallScore > 0) {
+        flaggedExcerpts.push({
+          id: `intenta-p${seg.page}-1`,
+          detector: 'intenta',
+          page: seg.page,
+          pageLabel: seg.label,
+          text: seg.text,
+          score: overallScore,
+          reasons: [`Intenta initial AI score: ${overallScore}%`],
+        });
       }
-
-      // Fallback if page scored > 0 overall but individual split blocks failed or scored 0
-      for (const pb of pageBreakdown) {
-        const count = pageFlagCounts.get(pb.page) || 0;
-        if (count > 0) {
-          pb.flaggedCount = count;
-        } else if (pb.score > 0 && pb.flaggedCount === 0) {
-          const seg = doc.segments.find((s) => s.page === pb.page);
-          if (seg) {
-            pb.flaggedCount = 1;
+    } else {
+      // Step 2: Run per-page checks with gentle concurrency=2, polite stagger, and a 26s safety budget
+      // so Cloud Run proxy never hits a timeout while avoiding 429 bursts.
+      let hitRateLimit = false;
+      const pageDeadlineAt = startedAt + 26_000;
+      await runWithConcurrency(doc.segments, 2, async (seg, idx) => {
+        if (hitRateLimit || Date.now() >= pageDeadlineAt) return;
+        if (idx > 0) await sleep(350);
+        if (hitRateLimit || Date.now() >= pageDeadlineAt) return;
+        try {
+          const r = await callIntentaSingle(seg.text, 1);
+          const pScore = Number((r.initial_score ?? 0).toFixed(2));
+          const isFlagged = pScore > 0;
+          pageBreakdown.push({
+            page: seg.page,
+            label: seg.label,
+            wordCount: countWords(seg.text),
+            score: pScore,
+            flaggedCount: isFlagged ? 1 : 0,
+          });
+          if (isFlagged) {
             flaggedExcerpts.push({
-              id: `intenta-p${pb.page}-fallback`,
+              id: `intenta-p${seg.page}-1`,
               detector: 'intenta',
-              page: pb.page,
-              pageLabel: pb.label,
+              page: seg.page,
+              pageLabel: seg.label,
               text: seg.text,
-              score: pb.score,
-              reasons: [`Intenta section AI score: ${pb.score}%`],
+              score: pScore,
+              reasons: [`Intenta section AI score: ${pScore}%`],
             });
           }
+        } catch (segErr) {
+          if (isRateLimitError(segErr)) {
+            hitRateLimit = true;
+          }
         }
+      });
+      pageBreakdown.sort((a, b) => a.page - b.page);
+
+      // If rate limit interrupted page scans while fullText scored > 0 and no pages were flagged yet, show full-document excerpt
+      if (overallScore > 0 && flaggedExcerpts.length === 0) {
+        const firstSeg = doc.segments[0];
+        flaggedExcerpts.push({
+          id: 'intenta-full-1',
+          detector: 'intenta',
+          page: firstSeg?.page ?? 0,
+          pageLabel: hitRateLimit ? 'Full Document (per-page scan paused at rate limit)' : 'Full Document',
+          text: doc.fullText.slice(0, 1200) + (doc.fullText.length > 1200 ? '...' : ''),
+          score: overallScore,
+          reasons: [`Intenta document AI score: ${overallScore}%`],
+        });
       }
     }
 
@@ -542,17 +606,21 @@ export async function runIntentaCheck(doc: DocumentExtractResult): Promise<Singl
       verdict:
         overallScore === 0
           ? '0% AI Detected by Intenta'
-          : `${overallScore}% AI Probability Detected by Intenta (${flaggedExcerpts.length} flagged passages)`,
+          : `${overallScore}% AI Probability Detected by Intenta (${flaggedExcerpts.length} flagged sections)`,
       flaggedExcerpts,
       pageBreakdown,
     };
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const friendlyMsg = isRateLimitError(err)
+      ? 'تم تجاوز حد الطلبات المؤقت من Intenta (429) — يرجى الانتظار بضع ثوانٍ ثم الضغط على إعادة المحاولة.'
+      : rawMsg;
     return {
       detector: 'intenta',
       name: 'Intenta AI',
       url: 'https://intenta.ai',
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: friendlyMsg,
       checkedAt: new Date().toISOString(),
       durationMs: Date.now() - startedAt,
       overallScore: 0,
@@ -563,6 +631,25 @@ export async function runIntentaCheck(doc: DocumentExtractResult): Promise<Singl
       pageBreakdown: [],
     };
   }
+}
+
+export async function runIntentaCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+  const key = cacheKeyFor('intenta', doc.fullText);
+  const cached = getFreshCached(key);
+  if (cached) return cached;
+
+  const existing = inFlightChecks.get(key);
+  if (existing) return existing;
+
+  const p = executeIntentaCheck(doc)
+    .then((res) => {
+      if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
+      return res;
+    })
+    .finally(() => inFlightChecks.delete(key));
+
+  inFlightChecks.set(key, p);
+  return p;
 }
 
 // ============================================================================
@@ -581,102 +668,168 @@ interface GetsolvedDetectPayload {
 }
 
 async function fetchGetsolvedClientHash(): Promise<string> {
-  const res = await fetch(GETSOLVED_AUTH_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: 'https://getsolved.ai',
-      Referer: 'https://getsolved.ai/ai-detector',
-      'User-Agent': BROWSER_UA,
-    },
-    body: JSON.stringify({
-      query:
-        'query AiTools($currentUserUrl: String!) { aiTools { userDataAiToolsAccessV2(currentUserUrl: $currentUserUrl) { clientHash userId status { code } } } }',
-      variables: { currentUserUrl: 'https://getsolved.ai/ai-detector' },
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(GETSOLVED_AUTH_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://getsolved.ai',
+          Referer: 'https://getsolved.ai/ai-detector',
+          'User-Agent': BROWSER_UA,
+        },
+        body: JSON.stringify({
+          query:
+            'query AiTools($currentUserUrl: String!) { aiTools { userDataAiToolsAccessV2(currentUserUrl: $currentUserUrl) { clientHash userId status { code message } } } }',
+          variables: { currentUserUrl: 'https://getsolved.ai/ai-detector' },
+        }),
+        signal: AbortSignal.timeout(18000),
+      });
 
-  if (!res.ok) {
-    throw new Error(`Getsolved session HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`Getsolved session HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as {
+        errors?: Array<{ message?: string }>;
+        data?: { aiTools?: { userDataAiToolsAccessV2?: { clientHash?: string; status?: { code?: number; message?: string } } } };
+      };
+      if (json.errors?.length) {
+        throw new Error(json.errors[0]?.message || 'Getsolved GraphQL session error');
+      }
+      const clientHash = json?.data?.aiTools?.userDataAiToolsAccessV2?.clientHash;
+      if (!clientHash) {
+        throw new Error(
+          json?.data?.aiTools?.userDataAiToolsAccessV2?.status?.message ||
+            'Getsolved did not return an active clientHash'
+        );
+      }
+      return clientHash;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) await sleep(800);
+    }
   }
-  const json = (await res.json()) as {
-    data?: { aiTools?: { userDataAiToolsAccessV2?: { clientHash?: string } } };
-  };
-  const clientHash = json?.data?.aiTools?.userDataAiToolsAccessV2?.clientHash;
-  if (!clientHash) {
-    throw new Error('Getsolved did not return an active clientHash');
-  }
-  return clientHash;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 async function callGetsolvedSingle(clientHash: string, text: string): Promise<GetsolvedDetectPayload> {
-  const res = await fetch(GETSOLVED_DETECT_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Origin: 'https://getsolved.ai',
-      Referer: 'https://getsolved.ai/',
-      'User-Agent': BROWSER_UA,
-    },
-    body: JSON.stringify({
-      query:
-        'mutation FunnelAiDetector($clientHash: String!, $instructions: String!, $fileIdHashes: [String!]!, $sessionSourceUrl: String, $withSignals: Int) { funnelAiDetector(clientHash: $clientHash, instructions: $instructions, fileIdHashes: $fileIdHashes, sessionSourceUrl: $sessionSourceUrl, withSignals: $withSignals) { status { code message } aiDetectBySentenceData } }',
-      variables: {
-        clientHash,
-        instructions: text,
-        fileIdHashes: [],
-        sessionSourceUrl: 'https://getsolved.ai/ai-detector',
-        withSignals: 1,
-      },
-    }),
-    signal: AbortSignal.timeout(30000),
-  });
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(GETSOLVED_DETECT_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://getsolved.ai',
+          Referer: 'https://getsolved.ai/',
+          'User-Agent': BROWSER_UA,
+        },
+        body: JSON.stringify({
+          query:
+            'mutation FunnelAiDetector($clientHash: String!, $instructions: String!, $fileIdHashes: [String!]!, $sessionSourceUrl: String, $withSignals: Int) { funnelAiDetector(clientHash: $clientHash, instructions: $instructions, fileIdHashes: $fileIdHashes, sessionSourceUrl: $sessionSourceUrl, withSignals: $withSignals) { status { code message } aiDetectBySentenceData } }',
+          variables: {
+            clientHash,
+            instructions: text,
+            fileIdHashes: [],
+            sessionSourceUrl: 'https://getsolved.ai/ai-detector',
+            withSignals: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
 
-  if (!res.ok) {
-    throw new Error(`Getsolved detector HTTP ${res.status}`);
-  }
-  const json = (await res.json()) as {
-    data?: {
-      funnelAiDetector?: {
-        status?: { code?: number; message?: string };
-        aiDetectBySentenceData?: string | GetsolvedDetectPayload;
+      if (!res.ok) {
+        throw new Error(`Getsolved detector HTTP ${res.status}`);
+      }
+      const json = (await res.json()) as {
+        errors?: Array<{ message?: string }>;
+        data?: {
+          funnelAiDetector?: {
+            status?: { code?: number; message?: string };
+            aiDetectBySentenceData?: string | GetsolvedDetectPayload;
+          };
+        };
       };
-    };
-  };
 
-  const payload = json?.data?.funnelAiDetector;
-  if (!payload?.aiDetectBySentenceData) {
-    throw new Error(payload?.status?.message || 'Getsolved returned empty detection payload');
+      if (json.errors?.length) {
+        throw new Error(json.errors[0]?.message || 'Getsolved GraphQL error');
+      }
+
+      const payload = json?.data?.funnelAiDetector;
+      if (!payload?.aiDetectBySentenceData) {
+        throw new Error(payload?.status?.message || 'Getsolved returned empty detection payload');
+      }
+
+      return typeof payload.aiDetectBySentenceData === 'string'
+        ? (JSON.parse(payload.aiDetectBySentenceData) as GetsolvedDetectPayload)
+        : payload.aiDetectBySentenceData;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) await sleep(900);
+    }
   }
-
-  return typeof payload.aiDetectBySentenceData === 'string'
-    ? (JSON.parse(payload.aiDetectBySentenceData) as GetsolvedDetectPayload)
-    : payload.aiDetectBySentenceData;
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+async function executeGetsolvedCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
   const startedAt = Date.now();
   try {
     const clientHash = await fetchGetsolvedClientHash();
 
-    const [fullRes, segResults] = await Promise.all([
-      callGetsolvedSingle(clientHash, doc.fullText),
-      runWithConcurrency(doc.segments, 3, async (seg) => {
-        const res = await callGetsolvedSingle(clientHash, seg.text);
-        return { seg, res };
-      }),
-    ]);
+    let fullRes: GetsolvedDetectPayload | null = null;
+    try {
+      fullRes = await callGetsolvedSingle(clientHash, doc.fullText);
+    } catch {
+      fullRes = null;
+    }
 
-    const overallScore = Number((fullRes.average_ai_probability_percent ?? 0).toFixed(2));
-    const rawScore = Number((fullRes.average_ai_probability_percent_reel ?? overallScore).toFixed(2));
+    const segResults =
+      doc.segments.length <= 1 && fullRes
+        ? [{ seg: doc.segments[0], res: fullRes, failed: false }]
+        : await runWithConcurrency(doc.segments, 2, async (seg) => {
+            try {
+              const res = await callGetsolvedSingle(clientHash, seg.text);
+              return { seg, res, failed: false };
+            } catch {
+              return { seg, res: {} as GetsolvedDetectPayload, failed: true };
+            }
+          });
+
+    const successfulSegs = segResults.filter((x) => !x.failed);
+    if (!fullRes && successfulSegs.length === 0) {
+      throw new Error('Getsolved detection service did not return a response');
+    }
+
+    // Fallback weighted average if fullRes failed (e.g., very large text) while segments succeeded
+    let overallScore = 0;
+    let rawScore = 0;
+    if (fullRes) {
+      overallScore = Number((fullRes.average_ai_probability_percent ?? 0).toFixed(2));
+      rawScore = Number((fullRes.average_ai_probability_percent_reel ?? overallScore).toFixed(2));
+    } else {
+      let totalW = 0;
+      let weightedUi = 0;
+      let weightedRaw = 0;
+      for (const { seg, res } of successfulSegs) {
+        const w = Math.max(1, countWords(seg.text));
+        const ui = res.average_ai_probability_percent ?? 0;
+        const rw = res.average_ai_probability_percent_reel ?? ui;
+        totalW += w;
+        weightedUi += w * ui;
+        weightedRaw += w * rw;
+      }
+      overallScore = Number((weightedUi / Math.max(1, totalW)).toFixed(2));
+      rawScore = Number((weightedRaw / Math.max(1, totalW)).toFixed(2));
+    }
+
     const humanScore = Number(Math.max(0, Math.min(100, 100 - overallScore)).toFixed(2));
 
     const flaggedExcerpts: FlaggedExcerpt[] = [];
     const allSentences: Array<{ page: number; text: string; score: number; signals: string[] }> = [];
     const seenSentences = new Set<string>();
 
-    const pageBreakdown: PageDetectionBreakdown[] = segResults.map(({ seg, res }) => {
+    const pageBreakdown: PageDetectionBreakdown[] = successfulSegs.map(({ seg, res }) => {
       const pScore = Number((res.average_ai_probability_percent ?? 0).toFixed(2));
       const pRaw = Number((res.average_ai_probability_percent_reel ?? pScore).toFixed(2));
       const sents = Array.isArray(res.sentences) ? res.sentences : [];
@@ -723,8 +876,7 @@ export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<Sin
       };
     });
 
-    // Ensure any full-document sentence missed at page level is also included
-    if (Array.isArray(fullRes.sentences)) {
+    if (fullRes && Array.isArray(fullRes.sentences)) {
       for (const s of fullRes.sentences) {
         const sText = String(s.text || '').trim();
         const sProb = Number((s.ai_probability_percent ?? 0).toFixed(2));
@@ -789,6 +941,25 @@ export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<Sin
       pageBreakdown: [],
     };
   }
+}
+
+export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+  const key = cacheKeyFor('getsolved', doc.fullText);
+  const cached = getFreshCached(key);
+  if (cached) return cached;
+
+  const existing = inFlightChecks.get(key);
+  if (existing) return existing;
+
+  const p = executeGetsolvedCheck(doc)
+    .then((res) => {
+      if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
+      return res;
+    })
+    .finally(() => inFlightChecks.delete(key));
+
+  inFlightChecks.set(key, p);
+  return p;
 }
 
 export async function runAllDetectors(doc: DocumentExtractResult): Promise<UnifiedVerificationResult> {

@@ -417,6 +417,17 @@ export default function App() {
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         const result = data.result as SingleDetectorResult;
         setSingleDetectorResults((prev) => ({ ...prev, [detector]: result }));
+        setUnifiedDetectorResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                detectors: {
+                  ...prev.detectors,
+                  [detector]: result,
+                },
+              }
+            : prev
+        );
         if (result.ok) {
           showNotification(
             lang === 'ar'

@@ -7,6 +7,7 @@ import {
   Layers,
   Loader2,
   Play,
+  RotateCcw,
   Share2,
   Upload,
 } from 'lucide-react';
@@ -495,6 +496,22 @@ export function PlagiarismDetectorsSuite({
                           {res.ok ? res.verdict : res.error || (isAr ? 'تعذر الاتصال بالخدمة' : 'Request failed')}
                         </div>
 
+                        {!res.ok && (
+                          <button
+                            type="button"
+                            disabled={Boolean(loadingTarget)}
+                            onClick={() => triggerScan(det)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-red-50 hover:bg-red-100 text-red-800 border border-red-200 transition cursor-pointer"
+                          >
+                            {loadingTarget === det ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3 h-3" />
+                            )}
+                            <span>{isAr ? 'إعادة المحاولة الآن' : 'Retry Now'}</span>
+                          </button>
+                        )}
+
                         <div className="text-[11px] font-mono-tabular text-edf-muted">
                           {isAr ? 'مقاطع مُعلّمة:' : 'Flagged excerpts:'}{' '}
                           <strong className="text-edf-navy">{res.flaggedExcerpts.length}</strong> ·{' '}
@@ -794,9 +811,20 @@ export function PlagiarismDetectorsSuite({
           {activeSingleResult && loadingTarget !== subView && loadingTarget !== 'all' && (
             <>
               {!activeSingleResult.ok && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex items-center gap-3 text-red-900 text-xs">
-                  <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
-                  <span>{activeSingleResult.error || 'Detector request failed'}</span>
+                <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3 text-red-900 text-xs">
+                  <div className="flex items-center gap-3">
+                    <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+                    <span>{activeSingleResult.error || 'Detector request failed'}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(loadingTarget)}
+                    onClick={() => triggerScan(subView)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold bg-white hover:bg-red-100 text-red-800 border border-red-300 transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'إعادة المحاولة' : 'Retry'}</span>
+                  </button>
                 </div>
               )}
 
