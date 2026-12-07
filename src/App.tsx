@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   ApiStateResponse,
+  ApplyFixResponse,
   ArtifactInfo,
   DetectorId,
   JobInput,
@@ -28,7 +29,11 @@ import {
 import { InteractiveGantt } from './components/InteractiveGantt';
 import { VerificationTables } from './components/VerificationTables';
 import { TerminalAndFiles } from './components/TerminalAndFiles';
-import { DetectorSubView, PlagiarismDetectorsSuite } from './components/PlagiarismDetectorsSuite';
+import {
+  DetectorSubView,
+  PlagiarismDetectorsSuite,
+  RemediationComparisonEntry,
+} from './components/PlagiarismDetectorsSuite';
 import { ShareReportModal } from './components/ShareReportModal';
 
 type WorkspaceTab = 'jobs' | 'gantt' | 'terminal' | 'report' | 'detectors';
@@ -127,6 +132,10 @@ export default function App() {
   const [singleDetectorResults, setSingleDetectorResults] = useState<Partial<Record<DetectorId, SingleDetectorResult>>>({});
   const [unifiedDetectorResult, setUnifiedDetectorResult] = useState<UnifiedVerificationResult | null>(null);
   const [detectorLoadingTarget, setDetectorLoadingTarget] = useState<'all' | DetectorId | null>(null);
+  const [detectorApplyingTarget, setDetectorApplyingTarget] = useState<'all' | DetectorId | null>(null);
+  const [beforeAfterComparison, setBeforeAfterComparison] = useState<
+    Partial<Record<'all' | DetectorId, RemediationComparisonEntry>>
+  >({});
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
 
   const showNotification = useCallback((message: string, tone: NotificationTone = 'info') => {
@@ -279,6 +288,7 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       applyResponse(data);
+      setBeforeAfterComparison({});
       showNotification(
         lang === 'ar'
           ? 'تمت استعادة المسألة الأصلية (10 مهام على 3 معالجات) وإعادة التوليد.'
@@ -402,6 +412,11 @@ export default function App() {
       sourceName?: string
     ) => {
       setDetectorLoadingTarget(detector);
+      setBeforeAfterComparison((prev) => {
+        const next = { ...prev };
+        delete next[detector];
+        return next;
+      });
       setError(null);
       try {
         const res = await fetch(`/api/detectors/${detector}`, {
@@ -452,6 +467,11 @@ export default function App() {
   const runAllDetectorsCheck = useCallback(
     async (source: 'report' | 'text' = 'report', customText?: string, sourceName?: string) => {
       setDetectorLoadingTarget('all');
+      setBeforeAfterComparison((prev) => {
+        const next = { ...prev };
+        delete next.all;
+        return next;
+      });
       setError(null);
       try {
         const res = await fetch('/api/detectors/verify-all', {
@@ -488,6 +508,127 @@ export default function App() {
       }
     },
     [lang, showNotification]
+  );
+
+  const applyRemediationFixes = useCallback(
+    async (
+      target: 'all' | DetectorId,
+      source: 'report' | 'text',
+      fixes: Array<{ originalText: string; proposedText: string }>,
+      customText?: string,
+      sourceName?: string
+    ): Promise<{ updatedText?: string } | void> => {
+      setDetectorApplyingTarget(target);
+      setError(null);
+
+      const prevUnified = unifiedDetectorResult;
+      const prevSingle = target !== 'all' ? singleDetectorResults[target] || prevUnified?.detectors[target] : undefined;
+
+      try {
+        const res = await fetch('/api/detectors/apply-fix', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target,
+            source,
+            fixes,
+            text: source === 'text' ? customText || '' : undefined,
+            sourceName,
+          }),
+        });
+        const data = (await res.json()) as ApplyFixResponse & {
+          error?: string;
+          run?: RunResult;
+          files?: ProjectFileInfo[];
+          artifacts?: ArtifactInfo[];
+        };
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (data.run) setRunData(data.run);
+        if (data.files) setFiles(data.files);
+        if (data.artifacts) setArtifacts(data.artifacts);
+
+        if (target === 'all' && data.unified) {
+          const afterUnified = data.unified;
+          setUnifiedDetectorResult(afterUnified);
+          setSingleDetectorResults((prev) => ({
+            ...prev,
+            zerogpt: afterUnified.detectors.zerogpt,
+            intenta: afterUnified.detectors.intenta,
+            getsolved: afterUnified.detectors.getsolved,
+          }));
+
+          const beforeAll: Record<DetectorId, number> = {
+            zerogpt: prevUnified?.detectors.zerogpt.overallScore ?? singleDetectorResults.zerogpt?.overallScore ?? 0,
+            intenta: prevUnified?.detectors.intenta.overallScore ?? singleDetectorResults.intenta?.overallScore ?? 0,
+            getsolved: prevUnified?.detectors.getsolved.overallScore ?? singleDetectorResults.getsolved?.overallScore ?? 0,
+          };
+          const afterAll: Record<DetectorId, number> = {
+            zerogpt: afterUnified.detectors.zerogpt.overallScore,
+            intenta: afterUnified.detectors.intenta.overallScore,
+            getsolved: afterUnified.detectors.getsolved.overallScore,
+          };
+          setBeforeAfterComparison((prev) => ({
+            ...prev,
+            all: {
+              before: Number(((beforeAll.zerogpt + beforeAll.intenta + beforeAll.getsolved) / 3).toFixed(2)),
+              after: Number(((afterAll.zerogpt + afterAll.intenta + afterAll.getsolved) / 3).toFixed(2)),
+              appliedCount: data.appliedCount,
+              measuredAt: afterUnified.checkedAt,
+              beforeAll,
+              afterAll,
+            },
+          }));
+          showNotification(
+            lang === 'ar'
+              ? `تم تطبيق ${data.appliedCount} معالجة وإعادة القياس الفعلي: ZeroGPT (${afterAll.zerogpt}%) · Intenta (${afterAll.intenta}%) · Getsolved (${afterAll.getsolved}%).`
+              : `Applied ${data.appliedCount} fixes and re-scanned: ZeroGPT (${afterAll.zerogpt}%) · Intenta (${afterAll.intenta}%) · Getsolved (${afterAll.getsolved}%).`,
+            'success'
+          );
+        } else if (target !== 'all' && data.result) {
+          const afterResult = data.result;
+          const beforeScore = prevSingle?.overallScore ?? 0;
+          setSingleDetectorResults((prev) => ({ ...prev, [target]: afterResult }));
+          setUnifiedDetectorResult((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  detectors: {
+                    ...prev.detectors,
+                    [target]: afterResult,
+                  },
+                }
+              : prev
+          );
+          setBeforeAfterComparison((prev) => ({
+            ...prev,
+            [target]: {
+              before: beforeScore,
+              after: afterResult.overallScore,
+              appliedCount: data.appliedCount,
+              measuredAt: afterResult.checkedAt,
+            },
+          }));
+          showNotification(
+            lang === 'ar'
+              ? `تم تطبيق ${data.appliedCount} معالجة وإعادة قياس ${afterResult.name}: من ${beforeScore}% إلى ${afterResult.overallScore}%.`
+              : `Applied ${data.appliedCount} fixes and re-verified ${afterResult.name}: ${beforeScore}% -> ${afterResult.overallScore}%.`,
+            afterResult.overallScore <= beforeScore ? 'success' : 'warning'
+          );
+        }
+
+        return { updatedText: data.updatedText };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to apply remediations';
+        setError(msg);
+        showNotification(msg, 'warning');
+      } finally {
+        setDetectorApplyingTarget(null);
+      }
+    },
+    [lang, showNotification, singleDetectorResults, unifiedDetectorResult]
   );
 
   const handleShareToSingleDetector = (detector: DetectorId) => {
@@ -2002,8 +2143,11 @@ export default function App() {
                       singleResults={singleDetectorResults}
                       unifiedResult={unifiedDetectorResult}
                       loadingTarget={detectorLoadingTarget}
+                      applyingTarget={detectorApplyingTarget}
+                      beforeAfterComparison={beforeAfterComparison}
                       onRunSingle={runSingleDetectorCheck}
                       onRunAll={runAllDetectorsCheck}
+                      onApplyFixes={applyRemediationFixes}
                       onOpenShareModal={() => setShareModalOpen(true)}
                     />
                   )}

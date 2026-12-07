@@ -133,6 +133,72 @@ const COVER_LOGO_PATH = path.resolve(
   process.cwd(),
   'public/assets/aistudio/images_448b0e3f.jpeg'
 );
+const PROSE_OVERRIDES_PATH = path.resolve(process.cwd(), 'data', 'report_prose_overrides.json');
+
+interface ProseOverrideItem {
+  original: string;
+  replacement: string;
+}
+
+function loadProseOverrides(): ProseOverrideItem[] {
+  try {
+    if (!fs.existsSync(PROSE_OVERRIDES_PATH)) return [];
+    const parsed = JSON.parse(fs.readFileSync(PROSE_OVERRIDES_PATH, 'utf-8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveProseOverrides(fixes: Array<{ originalText: string; proposedText: string }>): number {
+  const existing = loadProseOverrides();
+  let added = 0;
+  for (const f of fixes) {
+    const orig = String(f.originalText || '').trim();
+    const repl = String(f.proposedText || '').trim();
+    if (!orig || !repl || orig === repl) continue;
+    const idx = existing.findIndex((x) => x.original === orig);
+    if (idx >= 0) {
+      existing[idx].replacement = repl;
+    } else {
+      existing.push({ original: orig, replacement: repl });
+    }
+    added++;
+  }
+  fs.mkdirSync(path.dirname(PROSE_OVERRIDES_PATH), { recursive: true });
+  fs.writeFileSync(PROSE_OVERRIDES_PATH, JSON.stringify(existing, null, 2), 'utf-8');
+  return added;
+}
+
+export function clearProseOverrides(): void {
+  try {
+    if (fs.existsSync(PROSE_OVERRIDES_PATH)) fs.unlinkSync(PROSE_OVERRIDES_PATH);
+  } catch {
+    // ignore
+  }
+}
+
+function applyProseOverrideText(input: string, overrides: ProseOverrideItem[]): string {
+  let out = input;
+  for (const ov of overrides) {
+    if (!ov.original || !ov.replacement) continue;
+    if (out.includes(ov.original)) {
+      out = out.replace(ov.original, ov.replacement);
+      continue;
+    }
+    const tokens = ov.original
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (tokens.length >= 3) {
+      const rx = new RegExp(tokens.join('\\s+'), 'm');
+      if (rx.test(out)) {
+        out = out.replace(rx, ov.replacement);
+      }
+    }
+  }
+  return out;
+}
 
 const GANTT_PALETTE = [
   '#4338ca', '#0284c7', '#059669', '#7c3aed', '#e11d48',
@@ -943,6 +1009,8 @@ async function generatePdfReport(
     const x0 = 42;
     const maxY = doc.page.height - 46;
     const stratMeta = getStrategyLabel(result.strategy);
+    const proseOverrides = loadProseOverrides();
+    const rw = (t: string): string => applyProseOverrideText(t, proseOverrides);
 
     const ensureSpace = (curY: number, neededH: number): number => {
       if (curY + neededH > maxY) {
@@ -960,9 +1028,10 @@ async function generatePdfReport(
       borderHex: string,
       accentHex: string
     ): number => {
-      const textBody = paragraphs.join('\n');
+      const textBody = rw(paragraphs.join('\n'));
+      const cleanTitle = title ? rw(title) : '';
       doc.font('DejaVuBold').fontSize(11);
-      const tH = title ? doc.heightOfString(title, { width: pageW - 24, lineGap: 2.5 }) + 7 : 0;
+      const tH = cleanTitle ? doc.heightOfString(cleanTitle, { width: pageW - 24, lineGap: 2.5 }) + 7 : 0;
       doc.font('DejaVu').fontSize(9.5);
       const bH = doc.heightOfString(textBody, { width: pageW - 26, lineGap: 3.8 });
       const boxH = tH + bH + 20;
@@ -975,9 +1044,9 @@ async function generatePdfReport(
       doc.restore();
 
       let innerY = y + 10;
-      if (title) {
+      if (cleanTitle) {
         doc.font('DejaVuBold').fontSize(11).fillColor(accentHex)
-          .text(title, x0 + 14, innerY, { width: pageW - 28, lineGap: 2.5 });
+          .text(cleanTitle, x0 + 14, innerY, { width: pageW - 28, lineGap: 2.5 });
         innerY += tH;
       }
       doc.font('DejaVu').fontSize(9.5).fillColor('#0F172A')
@@ -1023,7 +1092,8 @@ async function generatePdfReport(
       return yPos + h + 4;
     };
 
-    const drawPlainBodyText = (curY: number, text: string, fs = 9.1, gap = 3.2): number => {
+    const drawPlainBodyText = (curY: number, rawText: string, fs = 9.1, gap = 3.2): number => {
+      const text = rw(rawText);
       doc.font('DejaVu').fontSize(fs);
       const tH = doc.heightOfString(text, { width: pageW, lineGap: gap });
       const yPos = ensureSpace(curY, tH + 6);
@@ -1495,12 +1565,13 @@ async function generatePdfReport(
       );
 
       // Card 2: Root Causes + CPU Release Order Table + j6 Conclusion
-      const causeLine1 = 'j5 (r=6, p=9, d=10) window=4 < 9 (10-6=4, 6+9=15 > 10, solo fail).';
-      const causeLine2 = 'sum(p)=71 > 3*20=60 (short 11).';
-      const causeLine3 =
+      const causeLine1 = rw('j5 (r=6, p=9, d=10) window=4 < 9 (10-6=4, 6+9=15 > 10, solo fail).');
+      const causeLine2 = rw('sum(p)=71 > 3*20=60 (short 11).');
+      const causeLine3 = rw(
         't=0 CPU1 j1[0-10], CPU2 j10[0-1] (CPU3 idle), t=1 CPU2 j7[1-6], CPU3 j4[1-8] keep all 3 CPUs busy ' +
-        '(CPU2 free 1st t=6, CPU3 t=8, CPU1 t=10), so j6 (r=2, p=2, d=5) waits until t=6, ends 8 > 5 (late by 3).';
-      const causeFooter = 'j6 r=2 -> CPU2 free t=6 -> ends 8 > d=5 (missed).';
+        '(CPU2 free 1st t=6, CPU3 t=8, CPU1 t=10), so j6 (r=2, p=2, d=5) waits until t=6, ends 8 > 5 (late by 3).'
+      );
+      const causeFooter = rw('j6 r=2 -> CPU2 free t=6 -> ends 8 > d=5 (missed).');
       const innerW = pageW - 28;
       doc.font('DejaVu').fontSize(9.2);
       const c1H = doc.heightOfString(causeLine1, { width: innerW, lineGap: 3.4 });
@@ -1578,12 +1649,14 @@ async function generatePdfReport(
       y = drawPlainSectionHeading(y, '7.2 fix & verification');
 
       // Card 4: Option 1 vs Option 2 Table + Explanations
-      const opt1Txt =
+      const opt1Txt = rw(
         'Fix (deadline relaxation, Option 1, same 10 jobs, r, p, 3 CPUs): ' +
-        'j2 d:20->26, j3 d:10->11, j5 d:10->17, j6 d:5->8, j8 d:16->18, j9 d:20->28 (slack=0).';
-      const opt2Txt =
+        'j2 d:20->26, j3 d:10->11, j5 d:10->17, j6 d:5->8, j8 d:16->18, j9 d:20->28 (slack=0).'
+      );
+      const opt2Txt = rw(
         'Option 2 (burst trim, strict d kept, skipped): ' +
-        'j1:10->3, j2:15->10, j4:7->5, j5:9->4, j8:8->6, j9:11->10 (sum 71->49, makespan=20).';
+        'j1:10->3, j2:15->10, j4:7->5, j5:9->4, j8:8->6, j9:11->10 (sum 71->49, makespan=20).'
+      );
       doc.font('DejaVu').fontSize(9.2);
       const o1H = doc.heightOfString(opt1Txt, { width: innerW, lineGap: 3.6 });
       const o2H = doc.heightOfString(opt2Txt, { width: innerW, lineGap: 3.6 });

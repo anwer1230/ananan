@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ExternalLink,
   FileText,
@@ -9,7 +11,9 @@ import {
   Play,
   RotateCcw,
   Share2,
+  Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   DetectorId,
@@ -21,6 +25,15 @@ import { DetectorBrandIcon, GetsolvedIcon, IntentaIcon, ZeroGptIcon } from './De
 
 export type DetectorSubView = 'unified' | 'zerogpt' | 'intenta' | 'getsolved';
 
+export interface RemediationComparisonEntry {
+  before: number;
+  after: number;
+  appliedCount: number;
+  measuredAt: string;
+  beforeAll?: Record<DetectorId, number>;
+  afterAll?: Record<DetectorId, number>;
+}
+
 interface PlagiarismDetectorsSuiteProps {
   lang: 'ar' | 'en';
   subView: DetectorSubView;
@@ -28,8 +41,17 @@ interface PlagiarismDetectorsSuiteProps {
   singleResults: Partial<Record<DetectorId, SingleDetectorResult>>;
   unifiedResult: UnifiedVerificationResult | null;
   loadingTarget: 'all' | DetectorId | null;
+  applyingTarget: 'all' | DetectorId | null;
+  beforeAfterComparison: Partial<Record<'all' | DetectorId, RemediationComparisonEntry>>;
   onRunSingle: (detector: DetectorId, source: 'report' | 'text', customText?: string, sourceName?: string) => void;
   onRunAll: (source: 'report' | 'text', customText?: string, sourceName?: string) => void;
+  onApplyFixes: (
+    target: 'all' | DetectorId,
+    source: 'report' | 'text',
+    fixes: Array<{ originalText: string; proposedText: string }>,
+    customText?: string,
+    sourceName?: string
+  ) => Promise<{ updatedText?: string } | void>;
   onOpenShareModal: () => void;
 }
 
@@ -103,8 +125,11 @@ export function PlagiarismDetectorsSuite({
   singleResults,
   unifiedResult,
   loadingTarget,
+  applyingTarget,
+  beforeAfterComparison,
   onRunSingle,
   onRunAll,
+  onApplyFixes,
   onOpenShareModal,
 }: PlagiarismDetectorsSuiteProps) {
   const isAr = lang === 'ar';
@@ -113,6 +138,8 @@ export function PlagiarismDetectorsSuite({
   const [customFileName, setCustomFileName] = useState<string>('');
   const [extractingFile, setExtractingFile] = useState<boolean>(false);
   const [unifiedFilterDetector, setUnifiedFilterDetector] = useState<'all' | DetectorId>('all');
+  const [approvalOverrides, setApprovalOverrides] = useState<Record<string, boolean>>({});
+  const [editedProposalMap, setEditedProposalMap] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleUploadFile = async (file: File) => {
@@ -132,7 +159,6 @@ export function PlagiarismDetectorsSuite({
       setCustomFileName(data.filename || file.name);
       setSourceMode('text');
     } catch (err) {
-      // handled cleanly in UI state via customFileName fallback
       setCustomFileName(err instanceof Error ? err.message : 'Upload failed');
     } finally {
       setExtractingFile(false);
@@ -144,6 +170,53 @@ export function PlagiarismDetectorsSuite({
       onRunAll(sourceMode, customText, customFileName || undefined);
     } else {
       onRunSingle(target, sourceMode, customText, customFileName || undefined);
+    }
+  };
+
+  const excerptKey = (item: FlaggedExcerpt): string => `${item.id}::${item.text}`;
+
+  const getProposedValue = (item: FlaggedExcerpt): string => {
+    const k = excerptKey(item);
+    if (Object.prototype.hasOwnProperty.call(editedProposalMap, k)) {
+      return editedProposalMap[k];
+    }
+    return item.proposedText || '';
+  };
+
+  const isExcerptApproved = (item: FlaggedExcerpt): boolean => {
+    const k = excerptKey(item);
+    const val = getProposedValue(item).trim();
+    if (!val || val === item.text.trim()) return false;
+    if (Object.prototype.hasOwnProperty.call(approvalOverrides, k)) {
+      return approvalOverrides[k];
+    }
+    return Boolean(item.proposedText);
+  };
+
+  const setAllApprovals = (items: FlaggedExcerpt[], approved: boolean) => {
+    setApprovalOverrides((prev) => {
+      const next = { ...prev };
+      for (const item of items) {
+        next[excerptKey(item)] = approved;
+      }
+      return next;
+    });
+  };
+
+  const handleApplyApprovedFixes = async (target: 'all' | DetectorId, items: FlaggedExcerpt[]) => {
+    const fixes = items
+      .filter((item) => isExcerptApproved(item))
+      .map((item) => ({
+        originalText: item.text,
+        proposedText: getProposedValue(item).trim(),
+      }))
+      .filter((f) => f.originalText.trim().length > 0 && f.proposedText.length > 0 && f.originalText.trim() !== f.proposedText);
+
+    if (fixes.length === 0) return;
+
+    const outcome = await onApplyFixes(target, sourceMode, fixes, customText, customFileName || undefined);
+    if (outcome?.updatedText) {
+      setCustomText(outcome.updatedText);
     }
   };
 
@@ -194,7 +267,134 @@ export function PlagiarismDetectorsSuite({
       : singleResults[subView] || unifiedResult?.detectors[subView];
 
   const isCurrentBusy =
-    loadingTarget === 'all' || (subView !== 'unified' && loadingTarget === subView);
+    loadingTarget === 'all' ||
+    applyingTarget === 'all' ||
+    (subView !== 'unified' && (loadingTarget === subView || applyingTarget === subView));
+
+  const renderFlaggedExcerptCard = (item: FlaggedExcerpt, showDetectorFooter: boolean) => {
+    const tone = scoreBadgeTone(item.score);
+    const currentProposal = getProposedValue(item);
+    const approved = isExcerptApproved(item);
+    const hasMethod = Boolean(item.remediationMethodAr || item.remediationMethodEn);
+
+    return (
+      <div key={item.id} className="border border-slate-200 rounded-lg p-3.5 bg-edf-surface/40 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-mono-tabular">
+            <span className="px-2 py-0.5 rounded bg-slate-200/80 text-edf-navy font-semibold">
+              {item.pageLabel}
+            </span>
+            <span className={`px-2 py-0.5 rounded font-bold border ${tone.bg} ${tone.text} ${tone.border}`}>
+              {item.score}%
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {item.reasons.map((r, idx) => (
+              <span key={idx} className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                {r}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* النص المقتبس / المُعلّم */}
+        <div className="space-y-1">
+          <div className="text-[11px] font-semibold text-edf-navy">
+            {isAr ? 'النص المُكتشف كانتحال:' : 'Detected Flagged Text:'}
+          </div>
+          <blockquote
+            dir="ltr"
+            className={`text-xs leading-relaxed p-3 rounded-md border font-mono-tabular whitespace-pre-wrap ${tone.bg} ${tone.border} text-slate-900`}
+          >
+            {item.text}
+          </blockquote>
+        </div>
+
+        {/* طريقة المعالجة الصحيحة */}
+        {hasMethod && (
+          <div className="bg-sky-50/80 border border-sky-200 rounded-md p-2.5 text-xs text-slate-800 space-y-1">
+            <div className="flex items-center gap-1.5 font-bold text-edf-navy text-[11px]">
+              <Sparkles className="w-3.5 h-3.5 text-edf-blue shrink-0" />
+              <span>{isAr ? 'طريقة المعالجة الصحيحة:' : 'Correct Remediation Method:'}</span>
+            </div>
+            <p className="leading-relaxed text-[11.5px] text-slate-700">
+              {isAr
+                ? item.remediationMethodAr || item.remediationMethodEn
+                : item.remediationMethodEn || item.remediationMethodAr}
+            </p>
+          </div>
+        )}
+
+        {/* الصياغة المقترحة + خيار التطبيق أو عدم التطبيق */}
+        <div className="bg-white border border-slate-200 rounded-md p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-edf-navy">
+              {isAr ? 'المعالجة المقترحة (قابلة للتعديل قبل الموافقة):' : 'Proposed Remediated Text (editable):'}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setApprovalOverrides((prev) => ({ ...prev, [excerptKey(item)]: true }))}
+                disabled={!currentProposal.trim() || currentProposal.trim() === item.text.trim()}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer disabled:opacity-40 ${
+                  approved
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                }`}
+              >
+                <Check className="w-3 h-3 shrink-0" />
+                <span>{isAr ? 'موافق (تطبيق المعالجة)' : 'Approve (Apply Fix)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setApprovalOverrides((prev) => ({ ...prev, [excerptKey(item)]: false }))}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition cursor-pointer ${
+                  !approved
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <X className="w-3 h-3 shrink-0" />
+                <span>{isAr ? 'عدم التطبيق' : 'Skip'}</span>
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            dir="auto"
+            rows={2}
+            value={currentProposal}
+            onChange={(e) => {
+              const val = e.target.value;
+              const k = excerptKey(item);
+              setEditedProposalMap((prev) => ({ ...prev, [k]: val }));
+              if (val.trim() && val.trim() !== item.text.trim()) {
+                setApprovalOverrides((prev) => ({ ...prev, [k]: true }));
+              }
+            }}
+            placeholder={
+              isAr
+                ? 'أدخل الصياغة البديلة التي تحافظ على الأرقام والمعنى...'
+                : 'Enter natural human-style replacement preserving all numbers...'
+            }
+            className="w-full rounded-md border border-slate-300 bg-edf-surface/40 p-2 text-xs font-mono-tabular text-slate-900 focus:outline-none focus:border-edf-blue"
+          />
+        </div>
+
+        {showDetectorFooter && (
+          <div className="flex items-center gap-2 pt-0.5 text-[11px] text-edf-muted">
+            <DetectorBrandIcon detector={item.detector} className="w-5 h-5" />
+            <span className="font-bold text-edf-navy">{DETECTOR_META[item.detector].name}</span>
+            <span>·</span>
+            <span>{isAr ? 'مصدر الرصد الفعلي' : 'Detected by'}</span>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -408,7 +608,7 @@ export function PlagiarismDetectorsSuite({
             </div>
           )}
 
-          {loadingTarget === 'all' && (
+          {(loadingTarget === 'all' || applyingTarget === 'all') && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {(['zerogpt', 'intenta', 'getsolved'] as DetectorId[]).map((det) => (
                 <div
@@ -417,7 +617,13 @@ export function PlagiarismDetectorsSuite({
                 >
                   <Loader2 className="w-7 h-7 text-edf-blue animate-spin" />
                   <div className="text-xs font-semibold text-edf-navy">
-                    {isAr ? `جارٍ الفحص الفعلي في ${DETECTOR_META[det].name}...` : `Scanning ${DETECTOR_META[det].name}...`}
+                    {applyingTarget === 'all'
+                      ? isAr
+                        ? `جارٍ تطبيق المعالجة وإعادة قياس ${DETECTOR_META[det].name}...`
+                        : `Applying fixes & re-scanning ${DETECTOR_META[det].name}...`
+                      : isAr
+                      ? `جارٍ الفحص الفعلي في ${DETECTOR_META[det].name}...`
+                      : `Scanning ${DETECTOR_META[det].name}...`}
                   </div>
                   <div className="flex items-center gap-2 pt-1">
                     <DetectorBrandIcon detector={det} className="w-6 h-6" />
@@ -428,8 +634,46 @@ export function PlagiarismDetectorsSuite({
             </div>
           )}
 
-          {unifiedResult && loadingTarget !== 'all' && (
+          {unifiedResult && loadingTarget !== 'all' && applyingTarget !== 'all' && (
             <>
+              {/* مقارنة قبل / بعد الإصلاح للواجهة الموحدة */}
+              {beforeAfterComparison.all?.beforeAll && beforeAfterComparison.all?.afterAll && (
+                <div className="bg-emerald-50/90 border border-emerald-200 rounded-lg p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>
+                        {isAr
+                          ? `نتيجة إعادة القياس الفعلية بعد تطبيق ${beforeAfterComparison.all.appliedCount} معالجة`
+                          : `Verified Before vs. After Remediation (${beforeAfterComparison.all.appliedCount} applied)`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(['zerogpt', 'intenta', 'getsolved'] as DetectorId[]).map((det) => {
+                      const b = beforeAfterComparison.all!.beforeAll![det];
+                      const a = beforeAfterComparison.all!.afterAll![det];
+                      const diff = Number((a - b).toFixed(2));
+                      return (
+                        <div key={det} className="bg-white border border-emerald-200 rounded-md px-3 py-2 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <DetectorBrandIcon detector={det} className="w-5 h-5" />
+                            <span className="text-xs font-bold text-edf-navy">{DETECTOR_META[det].name}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 font-mono-tabular text-xs">
+                            <span className="text-slate-500 line-through">{b}%</span>
+                            <ArrowRight className="w-3.5 h-3.5 text-emerald-700" />
+                            <span className="font-extrabold text-emerald-800">{a}%</span>
+                            <span className="text-[10.5px] text-emerald-700">
+                              ({diff <= 0 ? diff : `+${diff}`}%)
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {/* شريط بيانات الوثيقة المفحوصة */}
               <div className="bg-white border border-edf-border rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="font-semibold text-edf-navy flex items-center gap-2">
@@ -640,19 +884,19 @@ export function PlagiarismDetectorsSuite({
                 </div>
               )}
 
-              {/* قسم إظهار ما هو الاقتباس/النص المُعلّم بالضبط في الواجهة الموحدة */}
+              {/* قسم إظهار ما هو الاقتباس/النص المُعلّم بالضبط + المعالجة والموافقة في الواجهة الموحدة */}
               <div className="bg-white border border-edf-border rounded-lg overflow-hidden">
                 <div className="px-4 py-3 bg-[#f8fafc] border-b border-edf-border flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs sm:text-sm font-bold text-edf-navy">
                       {isAr
-                        ? 'ما هو الاقتباس بالضبط؟ (النصوص والجمل المُعلّمة من كل وظيفة)'
-                        : 'Exact Flagged Excerpts & Sentences by Detector'}
+                        ? 'النصوص المُعلّمة + طريقة المعالجة وخيار الموافقة'
+                        : 'Flagged Excerpts, Remediation Methods & Approval'}
                     </h3>
                     <p className="text-[11px] text-edf-muted mt-0.5">
                       {isAr
-                        ? 'يظهر أسفل كل عبارة أيقونة واسم الوظيفة التي رصدتها ورقم الصفحة ونسبة الاشتباه الدقيقة.'
-                        : 'Each flagged passage includes the detecting service icon, page location, exact text, and detection signals.'}
+                        ? 'اختر الموافقة أو عدم التطبيق لكل نص ثم اضغط تطبيق ليتم الإصلاح وإعادة القياس الفعلي آلياً.'
+                        : 'Approve or skip each fix below, then apply to regenerate and automatically re-verify live scores.'}
                     </p>
                   </div>
 
@@ -675,6 +919,50 @@ export function PlagiarismDetectorsSuite({
                   </div>
                 </div>
 
+                {allUnifiedFlags.length > 0 && (
+                  <div className="px-4 py-2.5 bg-sky-50/70 border-b border-sky-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-edf-navy font-mono-tabular">
+                        {isAr
+                          ? `المعالجات الموافق عليها: ${allUnifiedFlags.filter((x) => isExcerptApproved(x)).length} / ${allUnifiedFlags.length}`
+                          : `Approved fixes: ${allUnifiedFlags.filter((x) => isExcerptApproved(x)).length} / ${allUnifiedFlags.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAllApprovals(allUnifiedFlags, true)}
+                        className="px-2 py-1 rounded text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {isAr ? 'موافقة على الكل' : 'Approve All'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllApprovals(allUnifiedFlags, false)}
+                        className="px-2 py-1 rounded text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {isAr ? 'إلغاء الكل' : 'Clear All'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        Boolean(loadingTarget) ||
+                        Boolean(applyingTarget) ||
+                        allUnifiedFlags.filter((x) => isExcerptApproved(x)).length === 0
+                      }
+                      onClick={() => void handleApplyApprovedFixes('all', allUnifiedFlags)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {isAr
+                          ? 'تطبيق المعالجات الموافق عليها وإعادة القياس الفعلي للثلاث وظائف'
+                          : 'Apply Approved Fixes & Re-Verify All 3'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="p-4 space-y-3">
                   {allUnifiedFlags.length === 0 ? (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 flex items-center gap-3 text-emerald-900 text-xs">
@@ -686,52 +974,7 @@ export function PlagiarismDetectorsSuite({
                       </span>
                     </div>
                   ) : (
-                    allUnifiedFlags.map((item) => {
-                      const tone = scoreBadgeTone(item.score);
-                      return (
-                        <div
-                          key={item.id}
-                          className="border border-slate-200 rounded-lg p-3.5 bg-edf-surface/40 space-y-2.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-xs font-mono-tabular">
-                              <span className="px-2 py-0.5 rounded bg-slate-200/80 text-edf-navy font-semibold">
-                                {item.pageLabel}
-                              </span>
-                              <span className={`px-2 py-0.5 rounded font-bold ${tone.bg} ${tone.text} border ${tone.border}`}>
-                                {item.score}%
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {item.reasons.map((r, idx) => (
-                                <span
-                                  key={idx}
-                                  className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700"
-                                >
-                                  {r}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-
-                          <blockquote
-                            dir="ltr"
-                            className={`text-xs leading-relaxed p-3 rounded-md border font-mono-tabular whitespace-pre-wrap ${tone.bg} ${tone.border} text-slate-900`}
-                          >
-                            {item.text}
-                          </blockquote>
-
-                          {/* أيقونة الوظيفة أسفل نتيجة الاقتباس مباشرة */}
-                          <div className="flex items-center gap-2 pt-1 text-[11px] text-edf-muted">
-                            <DetectorBrandIcon detector={item.detector} className="w-5 h-5" />
-                            <span className="font-bold text-edf-navy">{DETECTOR_META[item.detector].name}</span>
-                            <span>·</span>
-                            <span>{isAr ? 'مصدر الرصد الفعلي' : 'Detected by'}</span>
-                          </div>
-                        </div>
-                      );
-                    })
+                    allUnifiedFlags.map((item) => renderFlaggedExcerptCard(item, true))
                   )}
                 </div>
               </div>
@@ -773,7 +1016,7 @@ export function PlagiarismDetectorsSuite({
             </div>
           </div>
 
-          {!activeSingleResult && loadingTarget !== subView && loadingTarget !== 'all' && (
+          {!activeSingleResult && !isCurrentBusy && (
             <div className="bg-white border border-edf-border rounded-lg p-8 text-center space-y-3">
               <DetectorBrandIcon detector={subView} className="w-12 h-12 mx-auto" />
               <h3 className="text-sm font-bold text-edf-navy">
@@ -797,19 +1040,56 @@ export function PlagiarismDetectorsSuite({
             </div>
           )}
 
-          {(loadingTarget === subView || loadingTarget === 'all') && (
+          {isCurrentBusy && (
             <div className="bg-white border border-edf-border rounded-lg p-10 flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-8 h-8 text-edf-blue animate-spin" />
               <div className="text-xs font-semibold text-edf-navy">
-                {isAr
+                {applyingTarget === subView || applyingTarget === 'all'
+                  ? isAr
+                    ? `جارٍ تطبيق المعالجات وإعادة القياس الفعلي في ${DETECTOR_META[subView].name}...`
+                    : `Applying remediations & running live re-verification on ${DETECTOR_META[subView].name}...`
+                  : isAr
                   ? `جارٍ تنفيذ الفحص الحقيقي عبر ${DETECTOR_META[subView].name} لجميع الصفحات...`
                   : `Running live scan on ${DETECTOR_META[subView].name}...`}
               </div>
             </div>
           )}
 
-          {activeSingleResult && loadingTarget !== subView && loadingTarget !== 'all' && (
+          {activeSingleResult && !isCurrentBusy && (
             <>
+              {/* مقارنة النسبة الفعلية قبل المعالجة وبعدها */}
+              {beforeAfterComparison[subView] && (
+                <div className="bg-emerald-50/90 border border-emerald-200 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <div className="text-xs">
+                      <div className="font-bold text-emerald-950">
+                        {isAr
+                          ? `تمت المعالجة وإعادة القياس الفعلي عبر ${activeSingleResult.name}`
+                          : `Remediation Applied & Re-Measured on ${activeSingleResult.name}`}
+                      </div>
+                      <div className="text-[11px] text-emerald-800">
+                        {isAr
+                          ? `تم تطبيق ${beforeAfterComparison[subView]!.appliedCount} معالجة وإعادة الفحص مباشرة عبر الخادم.`
+                          : `Applied ${beforeAfterComparison[subView]!.appliedCount} approved fixes and re-scanned live.`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 font-mono-tabular bg-white border border-emerald-200 rounded-md px-3 py-1.5 text-xs">
+                    <div>
+                      <span className="text-[10.5px] text-slate-500 block">{isAr ? 'قبل الإصلاح' : 'Before'}</span>
+                      <span className="font-bold text-slate-600 line-through">{beforeAfterComparison[subView]!.before}%</span>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div>
+                      <span className="text-[10.5px] text-emerald-700 block">{isAr ? 'بعد الإصلاح' : 'After'}</span>
+                      <span className="text-sm font-extrabold text-emerald-800">{beforeAfterComparison[subView]!.after}%</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {!activeSingleResult.ok && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3 text-red-900 text-xs">
                   <div className="flex items-center gap-3">
@@ -928,19 +1208,75 @@ export function PlagiarismDetectorsSuite({
                 </div>
               )}
 
-              {/* النصوص المُعلّمة بالضبط داخل واجهة الوظيفة */}
+              {/* النصوص المُعلّمة + طريقة المعالجة وخيار الموافقة داخل واجهة الوظيفة */}
               <div className="bg-white border border-edf-border rounded-lg overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#f8fafc] border-b border-edf-border flex items-center justify-between">
-                  <h3 className="text-xs sm:text-sm font-bold text-edf-navy">
-                    {isAr
-                      ? `النصوص المقتبسة أو المُعلّمة بالضبط في ${activeSingleResult.name}`
-                      : `Exact Flagged Excerpts in ${activeSingleResult.name}`}
-                  </h3>
+                <div className="px-4 py-2.5 bg-[#f8fafc] border-b border-edf-border flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-bold text-edf-navy">
+                      {isAr
+                        ? `النصوص المقتبسة وطريقة معالجتها في ${activeSingleResult.name}`
+                        : `Flagged Excerpts & Remediation in ${activeSingleResult.name}`}
+                    </h3>
+                    <p className="text-[11px] text-edf-muted mt-0.5">
+                      {isAr
+                        ? 'حدّد الموافقة أو عدم التطبيق لكل نص ثم طبّق المعالجة لإعادة القياس الفعلي آلياً.'
+                        : 'Select Approve or Skip per passage, then apply to re-verify your real score.'}
+                    </p>
+                  </div>
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-edf-navy">
                     <DetectorBrandIcon detector={activeSingleResult.detector} className="w-5 h-5" />
                     <span>{activeSingleResult.name}</span>
                   </div>
                 </div>
+
+                {activeSingleResult.flaggedExcerpts.length > 0 && (
+                  <div className="px-4 py-2.5 bg-sky-50/70 border-b border-sky-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-edf-navy font-mono-tabular">
+                        {isAr
+                          ? `المعالجات الموافق عليها: ${activeSingleResult.flaggedExcerpts.filter((x) => isExcerptApproved(x)).length} / ${activeSingleResult.flaggedExcerpts.length}`
+                          : `Approved: ${activeSingleResult.flaggedExcerpts.filter((x) => isExcerptApproved(x)).length} / ${activeSingleResult.flaggedExcerpts.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAllApprovals(activeSingleResult.flaggedExcerpts, true)}
+                        className="px-2 py-1 rounded text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {isAr ? 'موافقة على الكل' : 'Approve All'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllApprovals(activeSingleResult.flaggedExcerpts, false)}
+                        className="px-2 py-1 rounded text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {isAr ? 'إلغاء الكل' : 'Clear All'}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        Boolean(loadingTarget) ||
+                        Boolean(applyingTarget) ||
+                        activeSingleResult.flaggedExcerpts.filter((x) => isExcerptApproved(x)).length === 0
+                      }
+                      onClick={() => void handleApplyApprovedFixes(activeSingleResult.detector, activeSingleResult.flaggedExcerpts)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer"
+                    >
+                      {applyingTarget === activeSingleResult.detector ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {isAr
+                          ? `موافق: تطبيق المعالجة وإعادة القياس (${activeSingleResult.name})`
+                          : `Apply Approved Fixes & Re-Scan (${activeSingleResult.name})`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="p-4 space-y-3">
                   {activeSingleResult.flaggedExcerpts.length === 0 ? (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-4 flex items-center gap-3 text-emerald-900 text-xs">
@@ -952,36 +1288,7 @@ export function PlagiarismDetectorsSuite({
                       </span>
                     </div>
                   ) : (
-                    activeSingleResult.flaggedExcerpts.map((item) => {
-                      const tone = scoreBadgeTone(item.score);
-                      return (
-                        <div key={item.id} className="border border-slate-200 rounded-lg p-3 space-y-2 bg-edf-surface/40">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-2 font-mono-tabular">
-                              <span className="px-2 py-0.5 rounded bg-slate-200 text-edf-navy font-semibold">
-                                {item.pageLabel}
-                              </span>
-                              <span className={`px-2 py-0.5 rounded font-bold border ${tone.bg} ${tone.text} ${tone.border}`}>
-                                {item.score}%
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {item.reasons.map((r, i) => (
-                                <span key={i} className="text-[11px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                  {r}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                          <blockquote
-                            dir="ltr"
-                            className={`text-xs leading-relaxed p-3 rounded-md border font-mono-tabular whitespace-pre-wrap ${tone.bg} ${tone.border} text-slate-900`}
-                          >
-                            {item.text}
-                          </blockquote>
-                        </div>
-                      );
-                    })
+                    activeSingleResult.flaggedExcerpts.map((item) => renderFlaggedExcerptCard(item, false))
                   )}
                 </div>
               </div>

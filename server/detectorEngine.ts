@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { extractText } from 'unpdf';
 import { OUTPUT_DIR } from './edfEngine.js';
+import { generateRemediationsForExcerpts } from './remediationEngine.js';
 
 export type DetectorId = 'zerogpt' | 'intenta' | 'getsolved';
 
@@ -30,6 +31,9 @@ export interface FlaggedExcerpt {
   text: string;
   score: number;
   reasons: string[];
+  remediationMethodAr?: string;
+  remediationMethodEn?: string;
+  proposedText?: string;
 }
 
 export interface PageDetectionBreakdown {
@@ -132,6 +136,72 @@ function countWords(text: string): number {
   const cleaned = text.trim();
   if (!cleaned) return 0;
   return cleaned.split(/\s+/).length;
+}
+
+export function clearDetectorCache(): void {
+  resultCache.clear();
+}
+
+function extractProseLinesForIntenta(pageText: string): string[] {
+  const lines = pageText
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 25);
+
+  const prose: string[] = [];
+  for (const line of lines) {
+    if (/^\d+\s*\/\s*\d+$/.test(line)) continue;
+    if (/^(Job\s+r\s+p|Start\s+Job|CPU\s+Busy|Option\s+Kept)/i.test(line)) continue;
+    const alphaWords = line.match(/[A-Za-z\u0600-\u06FF]{3,}/g) || [];
+    if (alphaWords.length >= 5) {
+      prose.push(line);
+    }
+  }
+  return prose;
+}
+
+async function enrichExcerptsWithRemediations(
+  detector: DetectorId,
+  result: SingleDetectorResult
+): Promise<SingleDetectorResult> {
+  if (!result.ok || result.flaggedExcerpts.length === 0) {
+    return result;
+  }
+
+  try {
+    const proposals = await generateRemediationsForExcerpts(detector, result.flaggedExcerpts);
+    const enriched = result.flaggedExcerpts.map((ex) => {
+      const prop = proposals.get(ex.id);
+      if (prop) {
+        return {
+          ...ex,
+          remediationMethodAr: prop.remediationMethodAr,
+          remediationMethodEn: prop.remediationMethodEn,
+          proposedText: prop.proposedText,
+        };
+      }
+      return {
+        ...ex,
+        remediationMethodAr:
+          'تنويع طول الجمل وتبديل التراكيب المتكررة بصياغة تقنية مباشرة مع الإبقاء التام على الأرقام والمعرّفات.',
+        remediationMethodEn:
+          'Vary sentence length and replace repetitive phrasing with direct lab notes while keeping all numbers and IDs intact.',
+      };
+    });
+    return { ...result, flaggedExcerpts: enriched };
+  } catch (err) {
+    console.warn(`[remediation] Failed to generate proposals for ${detector}:`, err instanceof Error ? err.message : err);
+    return {
+      ...result,
+      flaggedExcerpts: result.flaggedExcerpts.map((ex) => ({
+        ...ex,
+        remediationMethodAr:
+          'أعد صياغة هذه الجملة بأسلوب بشري طبيعي متغير الإيقاع دون تغيير أي رقم أو معرّف مهمة.',
+        remediationMethodEn:
+          'Rephrase with natural varied sentence rhythm while keeping every numeric value and job identifier unchanged.',
+      })),
+    };
+  }
 }
 
 export async function extractReportDocument(): Promise<DocumentExtractResult> {
@@ -389,15 +459,21 @@ async function executeZeroGptCheck(doc: DocumentExtractResult): Promise<SingleDe
   }
 }
 
-export async function runZeroGptCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+export async function runZeroGptCheck(
+  doc: DocumentExtractResult,
+  options?: { forceRefresh?: boolean }
+): Promise<SingleDetectorResult> {
   const key = cacheKeyFor('zerogpt', doc.fullText);
-  const cached = getFreshCached(key);
-  if (cached) return cached;
+  if (!options?.forceRefresh) {
+    const cached = getFreshCached(key);
+    if (cached) return cached;
 
-  const existing = inFlightChecks.get(key);
-  if (existing) return existing;
+    const existing = inFlightChecks.get(key);
+    if (existing) return existing;
+  }
 
   const p = executeZeroGptCheck(doc)
+    .then((res) => enrichExcerptsWithRemediations('zerogpt', res))
     .then((res) => {
       if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
       return res;
@@ -558,14 +634,18 @@ async function executeIntentaCheck(doc: DocumentExtractResult): Promise<SingleDe
             flaggedCount: isFlagged ? 1 : 0,
           });
           if (isFlagged) {
-            flaggedExcerpts.push({
-              id: `intenta-p${seg.page}-1`,
-              detector: 'intenta',
-              page: seg.page,
-              pageLabel: seg.label,
-              text: seg.text,
-              score: pScore,
-              reasons: [`Intenta section AI score: ${pScore}%`],
+            const proseLines = extractProseLinesForIntenta(seg.text);
+            const itemsToAdd = proseLines.length > 0 ? proseLines.slice(0, 3) : [seg.text];
+            itemsToAdd.forEach((snippet, sIdx) => {
+              flaggedExcerpts.push({
+                id: `intenta-p${seg.page}-${sIdx + 1}`,
+                detector: 'intenta',
+                page: seg.page,
+                pageLabel: seg.label,
+                text: snippet,
+                score: pScore,
+                reasons: [`Intenta section AI score: ${pScore}%`],
+              });
             });
           }
         } catch (segErr) {
@@ -576,15 +656,17 @@ async function executeIntentaCheck(doc: DocumentExtractResult): Promise<SingleDe
       });
       pageBreakdown.sort((a, b) => a.page - b.page);
 
-      // If rate limit interrupted page scans while fullText scored > 0 and no pages were flagged yet, show full-document excerpt
+      // If rate limit interrupted page scans while fullText scored > 0 and no pages were flagged yet, show prose excerpts
       if (overallScore > 0 && flaggedExcerpts.length === 0) {
         const firstSeg = doc.segments[0];
+        const fallbackLines = extractProseLinesForIntenta(firstSeg?.text || doc.fullText);
+        const primarySnippet = fallbackLines[0] || firstSeg?.text || doc.fullText.slice(0, 1000);
         flaggedExcerpts.push({
           id: 'intenta-full-1',
           detector: 'intenta',
           page: firstSeg?.page ?? 0,
           pageLabel: hitRateLimit ? 'Full Document (per-page scan paused at rate limit)' : 'Full Document',
-          text: doc.fullText.slice(0, 1200) + (doc.fullText.length > 1200 ? '...' : ''),
+          text: primarySnippet,
           score: overallScore,
           reasons: [`Intenta document AI score: ${overallScore}%`],
         });
@@ -633,15 +715,21 @@ async function executeIntentaCheck(doc: DocumentExtractResult): Promise<SingleDe
   }
 }
 
-export async function runIntentaCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+export async function runIntentaCheck(
+  doc: DocumentExtractResult,
+  options?: { forceRefresh?: boolean }
+): Promise<SingleDetectorResult> {
   const key = cacheKeyFor('intenta', doc.fullText);
-  const cached = getFreshCached(key);
-  if (cached) return cached;
+  if (!options?.forceRefresh) {
+    const cached = getFreshCached(key);
+    if (cached) return cached;
 
-  const existing = inFlightChecks.get(key);
-  if (existing) return existing;
+    const existing = inFlightChecks.get(key);
+    if (existing) return existing;
+  }
 
   const p = executeIntentaCheck(doc)
+    .then((res) => enrichExcerptsWithRemediations('intenta', res))
     .then((res) => {
       if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
       return res;
@@ -943,15 +1031,21 @@ async function executeGetsolvedCheck(doc: DocumentExtractResult): Promise<Single
   }
 }
 
-export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<SingleDetectorResult> {
+export async function runGetsolvedCheck(
+  doc: DocumentExtractResult,
+  options?: { forceRefresh?: boolean }
+): Promise<SingleDetectorResult> {
   const key = cacheKeyFor('getsolved', doc.fullText);
-  const cached = getFreshCached(key);
-  if (cached) return cached;
+  if (!options?.forceRefresh) {
+    const cached = getFreshCached(key);
+    if (cached) return cached;
 
-  const existing = inFlightChecks.get(key);
-  if (existing) return existing;
+    const existing = inFlightChecks.get(key);
+    if (existing) return existing;
+  }
 
   const p = executeGetsolvedCheck(doc)
+    .then((res) => enrichExcerptsWithRemediations('getsolved', res))
     .then((res) => {
       if (res.ok) resultCache.set(key, { storedAt: Date.now(), result: res });
       return res;
@@ -962,12 +1056,15 @@ export async function runGetsolvedCheck(doc: DocumentExtractResult): Promise<Sin
   return p;
 }
 
-export async function runAllDetectors(doc: DocumentExtractResult): Promise<UnifiedVerificationResult> {
+export async function runAllDetectors(
+  doc: DocumentExtractResult,
+  options?: { forceRefresh?: boolean }
+): Promise<UnifiedVerificationResult> {
   const startedAt = Date.now();
   const [zg, intenta, getsolved] = await Promise.all([
-    runZeroGptCheck(doc),
-    runIntentaCheck(doc),
-    runGetsolvedCheck(doc),
+    runZeroGptCheck(doc, options),
+    runIntentaCheck(doc, options),
+    runGetsolvedCheck(doc, options),
   ]);
 
   return {

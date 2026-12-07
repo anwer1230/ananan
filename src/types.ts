@@ -134,6 +134,9 @@ export interface FlaggedExcerpt {
   text: string;
   score: number;
   reasons: string[];
+  remediationMethodAr?: string;
+  remediationMethodEn?: string;
+  proposedText?: string;
 }
 
 export interface PageDetectionBreakdown {
@@ -184,4 +187,15 @@ export interface UnifiedVerificationResult {
     getsolved: SingleDetectorResult;
   };
 }
+
+export interface ApplyFixResponse {
+  success: boolean;
+  source: 'report' | 'text';
+  target: DetectorId | 'all';
+  appliedCount: number;
+  updatedText?: string;
+  result?: SingleDetectorResult;
+  unified?: UnifiedVerificationResult;
+}
+
 
