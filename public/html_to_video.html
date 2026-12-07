@@ -1,0 +1,1912 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تحويل HTML إلى فيديو (MP4)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.rtl.min.css" rel="stylesheet" />
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
+  <style>
+    body {
+      font-family: "Cairo", Tahoma, Arial, sans-serif;
+      background: #f1f5f9;
+      margin: 0;
+      padding: 12px;
+      min-height: 100vh;
+    }
+    #presentationModal.studio-inline {
+      display: block !important;
+      position: static !important;
+      overflow: visible !important;
+    }
+    #presentationModal.studio-inline .modal-dialog {
+      max-width: 1220px;
+      margin: 0 auto;
+    }
+    #presentationModal.studio-inline .modal-body {
+      max-height: none !important;
+      overflow: visible !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="modal fade studio-inline show" id="presentationModal" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content border-0 shadow-lg" style="border-radius:16px;overflow:hidden;">
+        <div class="modal-header text-white border-0" style="background:linear-gradient(135deg,#0f2942 0%,#1d4e89 60%,#008b94 100%);">
+          <div class="d-flex align-items-center gap-2">
+            <i class="fas fa-film fa-lg text-warning"></i>
+            <div>
+              <h5 class="modal-title mb-0 fw-bold">تحويل HTML إلى فيديو (MP4)</h5>
+              <small class="text-white-50" style="font-size:0.75rem;">تحويل HTML المتحرك إلى فيديو (MP4 / WebM / MOV / GIF / PNG Sequence) مع تعليق صوتي ذكي</small>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-body p-3 p-md-4" dir="rtl">
+          <!-- شريط إشعار فوري لحالة التشغيل والجاهزية -->
+          <div id="pptxToastBanner" class="alert alert-success py-2 px-3 mb-3 d-none align-items-center justify-content-between gap-2 shadow-sm" role="alert">
+            <div class="d-flex align-items-center gap-2">
+              <i class="fas fa-bell text-success"></i>
+              <span id="pptxToastText" class="fw-bold small"></span>
+            </div>
+            <button type="button" class="btn btn-sm btn-success fw-bold" id="pptxToastQuickDownload" onclick="pptxDownloadCurrentFile()" style="display:none;">
+              <i class="fas fa-download me-1"></i>تحميل الآن
+            </button>
+          </div>
+
+          <input type="file" id="studioVideoHtmlFileInput" class="d-none" accept=".html,.htm,.txt" onchange="studioVideoImportHtmlFile(this)">
+
+          <!-- ===== تحويل HTML إلى فيديو احترافي (@hyperframes/producer) ===== -->
+          <div id="pptxTabVideo">
+            <div class="card border-danger border-opacity-25 shadow-sm mb-3">
+              <div class="card-body py-3">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                  <div>
+                    <h6 class="fw-bold text-danger mb-0">
+                      <i class="fas fa-film me-2"></i>استوديو تحويل HTML إلى فيديو بدقة عالية (@hyperframes/producer + FFmpeg)
+                    </h6>
+                    <small class="text-muted">يدعم حركات CSS و GSAP و Web Animations مع ضبط الأبعاد (1080p / 4K / Reels) وإزالة الهوامش وتجهيز الخطوط تلقائياً.</small>
+                  </div>
+                  <div class="d-flex flex-wrap gap-1">
+                    <button type="button" class="btn btn-outline-success btn-sm py-1 px-2 fw-bold" onclick="studioLoadReadyEdfVideo(true)">
+                      <i class="fas fa-play-circle me-1"></i>فيديو EDF الجاهز (دقيقتان HD)
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2" onclick="studioVideoLoadExample()">
+                      <i class="fas fa-flask me-1"></i>قالب تجريبي متحرك
+                    </button>
+                    <button type="button" class="btn btn-outline-info btn-sm py-1 px-2" onclick="studioVideoSyncFromDocs()">
+                      <i class="fas fa-exchange-alt me-1"></i>جلب من محرر HTML
+                    </button>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-1 px-2" onclick="studioVideoPreviewInline()">
+                      <i class="fas fa-eye me-1"></i>معاينة حية
+                    </button>
+                  </div>
+                </div>
+
+                <!-- خيار توليد فيديو HD للعمل الحالي (بيئة EDF الفعلية ومخرجاتها فقط) -->
+                <div class="alert border-2 border-primary bg-primary bg-opacity-10 rounded-3 p-3 mb-3 shadow-sm d-flex flex-wrap align-items-center justify-content-between gap-2">
+                  <div>
+                    <div class="fw-bold text-primary small">
+                      <i class="fas fa-desktop me-1"></i>توليد فيديو للعمل الحالي — بيئة عمل EDF الفعلية ومخرجاتها فقط (1080p HD · دقيقتان · بدون صوت)
+                    </div>
+                    <small class="text-dark">
+                      يولّد فيديو يوتيوب عالي الجودة (1920×1080 @ 30fps · 120 ثانية · حجم كبير مناسب للنشر على يوتيوب · بدون صوت) يعرض بيانات ومخرجات بيئة عمل EDF الفعلية ومخططات Gantt (g_1 / g_2) دون كامل التقرير، ويمكنك لاحقاً تسجيل صوتك ودمجه إن رغبت.
+                    </small>
+                  </div>
+                  <button type="button" id="studioGenerateEdfLiveBtn" class="btn btn-primary fw-bold px-3 shadow-sm" onclick="studioGenerateLiveEdfLabVideo()">
+                    <i class="fas fa-clapperboard me-2"></i>توليد فيديو للعمل الحالي (دقيقتان 1080p HD)
+                  </button>
+                </div>
+
+                <!-- بطاقة الفيديو الجاهز للمعاينة والتحميل الفوري -->
+                <div id="studioVideoReadyBanner" class="alert alert-dark border-success bg-dark text-white rounded-3 p-3 mb-3 shadow-sm">
+                  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <div>
+                      <span class="badge bg-success me-1">جاهز للمعاينة والتحميل</span>
+                      <strong id="studioVideoReadyTitle" class="small">edf_live_youtube_hd_120s.mp4 (120 ثانية · 1920×1080 Full HD · 🔇 بدون صوت · جودة يوتيوب)</strong>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                      <button type="button" id="studioToggleVoiceRecBtn" class="btn btn-warning btn-sm fw-bold px-3" onclick="studioToggleVoiceRecorderPanel()">
+                        <i class="fas fa-microphone me-1"></i>تسجيل صوت للفيديو
+                      </button>
+                      <button type="button" class="btn btn-outline-info btn-sm fw-bold px-3" onclick="studioPreviewReadyVideo()">
+                        <i class="fas fa-play-circle me-1"></i>معاينة وتشغيل الفيديو
+                      </button>
+                      <button type="button" id="studioVideoReadyBlobBtn" class="btn btn-success btn-sm fw-bold px-3" onclick="studioDownloadReadyVideo()">
+                        <i class="fas fa-download me-1"></i>تحميل الفيديو (MP4)
+                      </button>
+                      <button type="button" id="studioVideoReadyDownloadBtn" onclick="studioDownloadReadyVideo()" class="btn btn-outline-light btn-sm fw-bold px-2" title="تحميل ملف الفيديو الفعلي (MP4)">
+                        <i class="fas fa-file-video"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div id="studioSavedVideosWrap" class="d-none mb-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2 small">
+                      <span class="text-white-50"><i class="fas fa-folder-open text-warning me-1"></i>الفيديوهات المحفوظة:</span>
+                      <select id="studioSavedVideosSelect" class="form-select form-select-sm bg-dark text-white border-secondary" style="max-width:420px;" onchange="studioSelectSavedVideo(this.value)"></select>
+                    </div>
+                  </div>
+                  <video id="studioVideoReadyPlayer" controls playsinline preload="metadata" class="w-100 rounded border border-secondary" style="max-height:340px;background:#0d1117;"></video>
+                  <div id="studioVideoReadyStatus" class="small text-info mt-1">⏳ جاري التحقق من الفيديو الجاهز...</div>
+                  <div id="studioVerifiedSaveBar" class="d-none mt-2 p-2 rounded border border-success bg-success bg-opacity-25">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                      <span id="studioVerifiedSaveInfo" class="small text-white fw-bold">✅ تم تجهيز ملف الفيديو الحقيقي (MP4):</span>
+                      <div class="d-flex flex-wrap gap-2">
+                        <a id="studioVerifiedBlobSaveLink" href="#" download="edf_live_youtube_hd_120s.mp4" type="video/mp4" class="btn btn-success btn-sm fw-bold px-3">
+                          <i class="fas fa-save me-1"></i>حفظ ملف الفيديو (.mp4)
+                        </a>
+                        <button type="button" id="studioVerifiedShareBtn" class="btn btn-warning btn-sm fw-bold px-3 d-none" onclick="studioShareVerifiedVideoFile()">
+                          <i class="fas fa-share-square me-1"></i>حفظ / مشاركة للهاتف
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="studioVideoReadyAudioRow" class="d-none mt-2">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 small text-white-50">
+                      <span><i class="fas fa-microphone-alt text-info me-1"></i>المسار الصوتي المرفق:</span>
+                      <audio id="studioVideoReadyAudioPlayer" controls preload="metadata" style="height:32px;max-width:340px;width:100%;"></audio>
+                    </div>
+                  </div>
+
+                  <!-- لوحة تسجيل الصوت والموافقة عليه ودمجه ضمن الفيديو -->
+                  <div id="studioVoiceRecorderPanel" class="d-none mt-3 p-3 rounded-3 border border-warning bg-secondary bg-opacity-25">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                      <div class="fw-bold text-warning small">
+                        <i class="fas fa-microphone-lines me-1"></i>استوديو تسجيل صوتك والموافقة ودمجه ضمن الفيديو الحالي
+                      </div>
+                      <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" onclick="studioToggleVoiceRecorderPanel(false)">إغلاق</button>
+                    </div>
+
+                    <!-- الخطوة 1: ضوابط التسجيل والمؤقت -->
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                      <button type="button" id="studioRecStartBtn" class="btn btn-danger btn-sm fw-bold px-3" onclick="studioStartVoiceRecording()">
+                        <i class="fas fa-circle me-1"></i>بدء التسجيل الصوتي
+                      </button>
+                      <button type="button" id="studioRecPauseBtn" class="btn btn-outline-light btn-sm fw-bold d-none" onclick="studioTogglePauseVoiceRecording()">
+                        <i class="fas fa-pause me-1"></i>إيقاف مؤقت
+                      </button>
+                      <button type="button" id="studioRecStopBtn" class="btn btn-light btn-sm fw-bold text-dark d-none" onclick="studioStopVoiceRecording()">
+                        <i class="fas fa-stop me-1 text-danger"></i>إنهاء التسجيل
+                      </button>
+                      <span id="studioRecTimerBadge" class="badge bg-dark border border-secondary font-monospace px-2 py-1">00:00</span>
+                      <span id="studioRecLiveState" class="small text-white-50">جاهز للتسجيل من الميكروفون</span>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                      <canvas id="studioRecMeterCanvas" width="320" height="28" class="rounded bg-dark border border-secondary" style="max-width:100%;"></canvas>
+                      <div class="form-check form-check-sm m-0">
+                        <input type="checkbox" id="studioRecSyncPlayVideo" class="form-check-input" checked>
+                        <label for="studioRecSyncPlayVideo" class="form-check-label small text-white">تشغيل الفيديو (صامت) أثناء التسجيل للمزامنة</label>
+                      </div>
+                    </div>
+
+                    <!-- الخطوة 2: المعاينة والموافقة على التسجيل -->
+                    <div id="studioRecApproveWrap" class="d-none border-top border-secondary pt-2 mt-2">
+                      <div class="small text-info fw-bold mb-1">
+                        <i class="fas fa-headphones me-1"></i>استمع لتسجيلك ثم اضغط «موافقة على الصوت» لتجهيز الدمج:
+                      </div>
+                      <audio id="studioRecPreviewAudio" controls class="w-100 mb-2" style="height:36px;"></audio>
+                      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <button type="button" id="studioRecApproveBtn" class="btn btn-success btn-sm fw-bold px-3" onclick="studioApproveRecordedVoice()">
+                          <i class="fas fa-check-circle me-1"></i>موافقة على هذا الصوت
+                        </button>
+                        <button type="button" class="btn btn-outline-warning btn-sm fw-bold" onclick="studioResetVoiceRecording()">
+                          <i class="fas fa-redo me-1"></i>إعادة التسجيل
+                        </button>
+                        <span id="studioRecApprovedBadge" class="d-none badge bg-success px-2 py-1">✓ تمت الموافقة وجاهز للدمج</span>
+                      </div>
+                    </div>
+
+                    <!-- الخطوة 3: خيارات الدمج داخل الفيديو -->
+                    <div id="studioRecMergeWrap" class="d-none border-top border-secondary pt-2 mt-2">
+                      <div class="row g-2 align-items-end">
+                        <div class="col-12 col-md-5">
+                          <label class="form-label small text-white fw-bold mb-1">طريقة الدمج في الفيديو:</label>
+                          <select id="studioRecMergeMode" class="form-select form-select-sm">
+                            <option value="mix" selected>دمج الصوتين (تخفيض صوت الفيديو الأصلي وإبراز صوتك)</option>
+                            <option value="replace">استبدال صوت الفيديو بصوتك المسجل فقط</option>
+                          </select>
+                        </div>
+                        <div class="col-6 col-md-3">
+                          <label class="form-label small text-white fw-bold mb-1">مستوى الصوت المسجل:</label>
+                          <select id="studioRecMergeVol" class="form-select form-select-sm">
+                            <option value="1.0">100% — عادي</option>
+                            <option value="1.25" selected>125% — واضح ومُعزز</option>
+                            <option value="1.6">160% — مرتفع</option>
+                          </select>
+                        </div>
+                        <div class="col-6 col-md-4">
+                          <button type="button" id="studioRecMergeBtn" class="btn btn-info btn-sm fw-bold text-dark w-100 py-2 shadow-sm" onclick="studioMergeApprovedVoiceIntoVideo()">
+                            <i class="fas fa-layer-group me-1"></i>دمج الصوت داخل الفيديو الآن
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- توليد HTML متحرك بالذكاء الاصطناعي -->
+                <div class="input-group input-group-sm mb-2">
+                  <span class="input-group-text bg-warning-subtle fw-bold"><i class="fas fa-wand-magic-sparkles text-warning me-1"></i>إنشاء بالذكاء AI:</span>
+                  <input type="text" id="studioVideoAiPrompt" class="form-control" dir="rtl"
+                    placeholder="اكتب فكرة الفيديو ليصمم Gemini صفحة HTML متحركة بوحدات vw/vh (مثال: مقدمة عرض أكاديمي عن الذكاء الاصطناعي)...">
+                  <button type="button" id="studioVideoAiBtn" class="btn btn-warning fw-bold" onclick="studioVideoAiGenerate()">
+                    توليد HTML متحرك
+                  </button>
+                </div>
+
+                <!-- اختيار سريع للأبعاد -->
+                <div class="d-flex flex-wrap align-items-center gap-1 mb-2">
+                  <span class="small fw-bold text-secondary me-1">أبعاد جاهزة:</span>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="studioVideoApplyPreset(1920,1080,1)">أفقي 1080p (1920×1080)</button>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="studioVideoApplyPreset(1080,1920,1)">عمودي Reels/Shorts (1080×1920)</button>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="studioVideoApplyPreset(1080,1080,1)">مربع (1080×1080)</button>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="studioVideoApplyPreset(3840,2160,2)">فائق 4K (deviceScaleFactor=2)</button>
+                  <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" onclick="studioVideoApplyPreset(1280,720,1)">سريع HD (1280×720)</button>
+                </div>
+
+                <textarea id="studioVideoHtmlCode" class="form-control font-monospace mb-2" rows="7" dir="ltr"
+                  style="font-size:0.8rem" oninput="studioDetectHtmlDurationHint();_studioVideoPregeneratedAudioId='';"
+                  placeholder="<!DOCTYPE html> — الصق كود HTML مع حركات CSS @keyframes أو اضغط «قالب تجريبي متحرك» للبدء فوراً"></textarea>
+
+                <div id="studioVideoDetectedDurWrap" class="d-none align-items-center justify-content-between bg-light border rounded px-2 py-1 mb-2 small">
+                  <span><i class="fas fa-clock text-primary me-1"></i>المدة المكتشفة داخل كود HTML: <strong id="studioVideoDetectedDurBadge" class="text-primary">--</strong> ثانية</span>
+                  <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" onclick="studioApplyDetectedVideoDuration()">تطبيق المدة المكتشفة</button>
+                </div>
+
+                <!-- ملاحظات وتعليمات إضافية للذكاء الاصطناعي -->
+                <div class="border rounded bg-light-subtle p-2 mb-3">
+                  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                    <span class="small fw-bold text-primary">
+                      <i class="fas fa-sliders-h me-1"></i>ملاحظات وتعليمات إضافية للذكاء الاصطناعي (تُطبّق على كود HTML)
+                    </span>
+                    <div class="d-flex flex-wrap gap-1">
+                      <label class="btn btn-outline-secondary btn-sm py-0 px-2 mb-0" style="cursor:pointer;">
+                        <i class="fas fa-file-upload me-1"></i>رفع ملف ملاحظات (.txt/.docx/.pdf)
+                        <input type="file" id="studioVideoNotesFile" class="d-none" accept=".txt,.md,.csv,.json,.docx,.pdf" onchange="studioVideoLoadNotesFile(this)">
+                      </label>
+                      <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="document.getElementById('studioVideoAiNotes').value=''">
+                        مسح
+                      </button>
+                    </div>
+                  </div>
+                  <textarea id="studioVideoAiNotes" class="form-control form-control-sm mb-2" rows="2" dir="rtl"
+                    placeholder="اكتب أي تعديلات أو تعليمات للذكاء الاصطناعي لتطبيقها على الكود أعلاه (مثال: اجعل الخلفية متدرجة ذهبية، أضف شعاراً بالأعلى، كبّر العناوين، عدّل السرعة لتنتهي مع وقت العرض...)"></textarea>
+                  <button type="button" id="studioVideoApplyNotesBtn" class="btn btn-outline-primary btn-sm fw-bold" onclick="studioVideoAiApplyNotes()">
+                    <i class="fas fa-wand-magic-sparkles me-1"></i>تطبيق الملاحظات على الكود وإخراجه بالذكاء AI
+                  </button>
+                </div>
+
+                <!-- إعدادات الفيديو التفصيلية -->
+                <div class="row g-2 mb-3 align-items-end">
+                  <div class="col-6 col-md-2">
+                    <label class="form-label fw-bold small mb-1">اسم الملف:</label>
+                    <input type="text" id="studioVideoFilename" class="form-control form-control-sm" value="studio_video" dir="rtl">
+                  </div>
+                  <div class="col-4 col-md-2">
+                    <label class="form-label fw-bold small mb-1">العرض (px):</label>
+                    <input type="number" id="studioVideoWidth" class="form-control form-control-sm" value="1080" min="128" max="3840" step="2">
+                  </div>
+                  <div class="col-4 col-md-2">
+                    <label class="form-label fw-bold small mb-1">الارتفاع (px):</label>
+                    <input type="number" id="studioVideoHeight" class="form-control form-control-sm" value="1080" min="128" max="3840" step="2">
+                  </div>
+                  <div class="col-4 col-md-2">
+                    <label class="form-label fw-bold small mb-1">المدة (ثانية):</label>
+                    <input type="number" id="studioVideoDuration" class="form-control form-control-sm" value="10" min="0.5" max="300" step="0.5" oninput="this.dataset.userEdited='1';_studioVideoPregeneratedAudioId='';">
+                  </div>
+                  <div class="col-4 col-md-2">
+                    <label class="form-label fw-bold small mb-1">الإطارات (FPS):</label>
+                    <select id="studioVideoFps" class="form-select form-select-sm">
+                      <option value="24">24 fps</option>
+                      <option value="30" selected>30 fps</option>
+                      <option value="60">60 fps</option>
+                    </select>
+                  </div>
+                  <div class="col-4 col-md-2">
+                    <label class="form-label fw-bold small mb-1">مقياس DPR:</label>
+                    <select id="studioVideoDpr" class="form-select form-select-sm">
+                      <option value="1" selected>1x قياسي</option>
+                      <option value="2">2x (4K Retina)</option>
+                    </select>
+                  </div>
+                  <div class="col-12 col-md-4">
+                    <label class="form-label fw-bold small mb-1">نظام التزام الوقت:</label>
+                    <select id="studioVideoDurationMode" class="form-select form-select-sm">
+                      <option value="exact" selected>الالتزام بالمدة المحددة بالضبط (exact)</option>
+                      <option value="auto_min">لا يقل عن وقت العرض في HTML ولا المدة المحددة (auto_min)</option>
+                      <option value="from_html">كامل الوقت المحدد في كود HTML (from_html)</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-md-3">
+                    <label class="form-label fw-bold small mb-1">صيغة الإخراج:</label>
+                    <select id="studioVideoFormat" class="form-select form-select-sm">
+                      <option value="mp4" selected>MP4 (H.264 — الأكثر توافقاً)</option>
+                      <option value="webm">WebM (VP9 شفاف)</option>
+                      <option value="mov">MOV (ProRes 4444)</option>
+                      <option value="gif">GIF متحرك</option>
+                      <option value="png-sequence">PNG Sequence (.zip)</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-md-2">
+                    <label class="form-label fw-bold small mb-1">جودة الترميز:</label>
+                    <select id="studioVideoQuality" class="form-select form-select-sm">
+                      <option value="draft">Draft (سريع)</option>
+                      <option value="standard" selected>Standard (متوازن)</option>
+                      <option value="high">High (جودة فائقة)</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-md-3">
+                    <label class="form-label fw-bold small mb-1">التقاط الإطارات:</label>
+                    <select id="studioVideoFrameFormat" class="form-select form-select-sm">
+                      <option value="png" selected>PNG (دقة ألوان فائقة)</option>
+                      <option value="auto">Auto</option>
+                      <option value="jpg">JPG (أسرع)</option>
+                    </select>
+                  </div>
+                  <div class="col-12 pb-1">
+                    <div class="form-check form-check-sm">
+                      <input type="checkbox" id="studioVideoRemoveMargins" class="form-check-input" checked>
+                      <label for="studioVideoRemoveMargins" class="form-check-label small fw-bold">إزالة الهوامش تلقائياً</label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- إعدادات الصوت والموسيقى المصاحبة للفيديو -->
+                <div class="border border-success border-opacity-25 rounded bg-success bg-opacity-10 p-2 mb-3">
+                  <div class="row g-2 align-items-center mb-2">
+                    <div class="col-12 col-md-5">
+                      <label class="form-label fw-bold small text-success mb-0">
+                        <i class="fas fa-music me-1"></i>الصوت المدمج في الفيديو:
+                      </label>
+                    </div>
+                    <div class="col-12 col-md-7">
+                      <select id="studioVideoAudioMode" class="form-select form-select-sm fw-bold" onchange="studioVideoToggleAudioPanel()">
+                        <option value="none">بدون صوت (فيديو صامت)</option>
+                        <option value="auto_ai" selected>توليد ودمج صوت آلي مناسب للمحتوى (AI)</option>
+                        <option value="upload">رفع ملف صوتي من الهاتف / الجهاز ودمجه</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <!-- لوحة الصوت الآلي بالذكاء الاصطناعي -->
+                  <div id="studioVideoAutoAudioPanel" class="bg-white rounded border p-2 mb-2">
+                    <div class="row g-2 mb-2">
+                      <div class="col-12 col-md-6">
+                        <label class="form-label small fw-bold mb-1">نوع الصوت الآلي:</label>
+                        <select id="studioVideoAutoAudioType" class="form-select form-select-sm" onchange="_studioVideoPregeneratedAudioId=''">
+                          <option value="voice_and_music" selected>تعليق صوتي ذكي + خلفية موسيقية هادئة</option>
+                          <option value="voice_only">تعليق صوتي ذكي فقط (بدون موسيقى)</option>
+                          <option value="music_only">موسيقى خلفية متناغمة مناسبة للمحتوى فقط</option>
+                        </select>
+                      </div>
+                      <div class="col-12 col-md-6">
+                        <label class="form-label small fw-bold mb-1">نبرة الصوت (المعلّق):</label>
+                        <select id="studioVideoVoiceName" class="form-select form-select-sm" onchange="_studioVideoPregeneratedAudioId=''">
+                          <option value="Kore" selected>Kore — نبرة واضحة وهادئة (افتراضي)</option>
+                          <option value="Charon">Charon — صوت رجالي رصين وأكاديمي</option>
+                          <option value="Puck">Puck — نبرة شبابية نشيطة وإعلانية</option>
+                          <option value="Fenrir">Fenrir — صوت عميق وفخم</option>
+                          <option value="Zephyr">Zephyr — صوت سلس وعصري</option>
+                        </select>
+                      </div>
+                    </div>
+                    <textarea id="studioVideoVoiceScript" class="form-control form-control-sm mb-2" rows="2" dir="rtl"
+                      oninput="_studioVideoPregeneratedAudioId=''"
+                      placeholder="(اختياري) اتركه فارغاً ليقوم الذكاء الاصطناعي بقراءة كود HTML وتأليف تعليق صوتي متزامن مع المدة تلقائياً، أو اكتب النص المطلوب نطقه..."></textarea>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                      <button type="button" id="studioVideoGenAudioBtn" class="btn btn-success btn-sm fw-bold" onclick="studioVideoGenerateAudioPreview()">
+                        <i class="fas fa-microphone-alt me-1"></i>توليد ومعاينة الصوت الآلي الآن
+                      </button>
+                      <small class="text-muted">أو سيُولد ويدمج تلقائياً عند الضغط على زر تصدير الفيديو</small>
+                    </div>
+                    <div id="studioVideoAiAudioPreviewWrap" class="d-none mt-2 pt-2 border-top">
+                      <div id="studioVideoAiAudioInfo" class="small text-success fw-bold mb-1"></div>
+                      <audio id="studioVideoAiAudioPlayer" controls class="w-100" style="height:36px;"></audio>
+                    </div>
+                  </div>
+
+                  <!-- لوحة رفع الصوت من الهاتف / الجهاز -->
+                  <div id="studioVideoUploadAudioPanel" class="d-none bg-white rounded border p-2 mb-2">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                      <label class="btn btn-outline-success btn-sm fw-bold mb-0" style="cursor:pointer;">
+                        <i class="fas fa-mobile-alt me-1"></i>اختيار صوت من الهاتف أو الجهاز (MP3 / WAV / M4A / OGG)
+                        <input type="file" id="studioVideoAudioFile" class="d-none" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm" onchange="studioVideoUploadAudioFile(this)">
+                      </label>
+                      <span id="studioVideoUploadStatus" class="small text-muted">لم يتم اختيار ملف صوتي بعد</span>
+                    </div>
+                    <div id="studioVideoUploadAudioPreviewWrap" class="d-none mt-2 pt-2 border-top">
+                      <audio id="studioVideoUploadAudioPlayer" controls class="w-100" style="height:36px;"></audio>
+                    </div>
+                  </div>
+
+                  <!-- خيارات دمج ومواءمة الصوت -->
+                  <div id="studioVideoAudioMergeOpts" class="row g-2">
+                    <div class="col-12 col-md-7">
+                      <label class="form-label small fw-bold mb-1">مواءمة الصوت مع مدة الفيديو:</label>
+                      <select id="studioVideoAudioFitMode" class="form-select form-select-sm">
+                        <option value="fit_pad_trim" selected>الالتزام التام بوقت الفيديو (تلاشي/قص الزائد دون تقصير الفيديو)</option>
+                        <option value="loop">تكرار المقطع الصوتي تلقائياً حتى نهاية وقت الفيديو</option>
+                        <option value="fit_tempo">ضبط سرعة النطق قليلاً لتناسب مدة الفيديو بالضبط</option>
+                      </select>
+                    </div>
+                    <div class="col-12 col-md-5">
+                      <label class="form-label small fw-bold mb-1">مستوى الصوت:</label>
+                      <select id="studioVideoAudioVolume" class="form-select form-select-sm">
+                        <option value="1.0" selected>100% — طبيعي متوازن</option>
+                        <option value="0.8">80% — متوسط</option>
+                        <option value="0.55">55% — هادئ</option>
+                        <option value="1.25">125% — مرتفع واضح</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <button type="button" id="studioRenderVideoBtn" class="btn btn-danger btn-lg fw-bold w-100 shadow-sm" onclick="studioRenderHtmlToVideo()">
+                  <i class="fas fa-video me-2"></i>بدء تحويل HTML إلى فيديو الآن
+                </button>
+
+                <!-- شريط التقدم المباشر للفيديو -->
+                <div id="studioVideoProgressWrap" class="mt-3" style="display:none;">
+                  <div class="d-flex justify-content-between small fw-bold mb-1">
+                    <span id="studioVideoProgressLabel"><i class="fas fa-spinner fa-spin me-1"></i>جاري تحضير المحرك...</span>
+                    <span id="studioVideoProgressPct" class="text-danger">0%</span>
+                  </div>
+                  <div class="progress" style="height:10px;border-radius:999px;">
+                    <div id="studioVideoProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-danger" style="width:2%"></div>
+                  </div>
+                </div>
+
+                <!-- معاينة iframe حية داخل تبويب الفيديو -->
+                <div id="studioVideoHtmlPreviewArea" class="mt-3 border rounded overflow-hidden" style="display:none;">
+                  <div class="px-3 py-2 bg-light border-bottom d-flex align-items-center justify-content-between">
+                    <strong class="small"><i class="fas fa-desktop text-danger me-1"></i>معاينة التصميم المتحرك قبل التصيير</strong>
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="document.getElementById('studioVideoHtmlPreviewArea').style.display='none'">إخفاء</button>
+                  </div>
+                  <iframe id="studioVideoHtmlIframe" style="width:100%;height:260px;border:none;background:#0b0d12;" sandbox="allow-same-origin allow-scripts"></iframe>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- شريط التقدم -->
+          <div id="pptxProgress" class="mt-3" style="display:none">
+            <div class="progress mb-2" style="height:8px;border-radius:8px;">
+              <div class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width:100%"></div>
+            </div>
+            <p class="text-center text-muted small mb-0" id="pptxProgressText">
+              <i class="fas fa-cog fa-spin me-1"></i>جاري المعالجة والتصميم... يرجى الانتظار
+            </p>
+          </div>
+
+          <!-- منطقة الخطأ -->
+          <div id="pptxError" class="alert alert-danger mt-3 small" style="display:none"></div>
+
+          <!-- نتيجة التوليد والتحميل -->
+          <div id="pptxResult" class="mt-3" style="display:none">
+            <div class="alert alert-success border-success d-flex align-items-center justify-content-between gap-3 flex-wrap shadow-sm">
+              <div class="d-flex align-items-center gap-3">
+                <i id="pptxResultIcon" class="fas fa-check-circle fa-2x text-success flex-shrink-0"></i>
+                <div>
+                  <strong id="pptxResultHeadline" class="d-block">🎉 الملف جاهز للتحميل الآن!</strong>
+                  <div id="pptxResultInfo" class="small text-dark mt-1"></div>
+                </div>
+              </div>
+              <div class="d-flex gap-2 flex-wrap">
+                <button type="button" id="pptxOpenVoiceRecBtn" class="btn btn-warning fw-bold px-3 shadow-sm" onclick="studioOpenVoiceRecorderForResult()">
+                  <i class="fas fa-microphone me-1"></i>تسجيل ودمج صوت
+                </button>
+                <button type="button" id="pptxDownloadBtn" class="btn btn-success fw-bold px-4 shadow-sm" onclick="pptxDownloadCurrentFile()">
+                  <i class="fas fa-download me-2"></i>تحميل الملف
+                </button>
+                <a id="pptxDirectHrefFallback" href="#" onclick="event.preventDefault(); pptxDownloadCurrentFile();" class="btn btn-outline-success btn-sm align-self-center" title="تحميل ملف الفيديو الفعلي">
+                  <i class="fas fa-file-video"></i>
+                </a>
+              </div>
+            </div>
+            <div id="pptxQualityReportBox" class="mb-2" style="display:none;"></div>
+            <!-- معاينة الفيديو الناتج -->
+            <div id="pptxVideoPreviewBox" class="border rounded-3 p-3 bg-dark text-white text-center mb-2" style="display:none"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let _pptxLastFilename = '';
+    let _pptxLastDownloadUrl = '';
+    let _pptxLastMeta = null;
+
+    function _pptxEsc(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function pptxPlayReadyChime() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const now = ctx.currentTime;
+        [523.25, 659.25, 783.99].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.09);
+          gain.gain.setValueAtTime(0.08, now + i * 0.09);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.25);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.09);
+          osc.stop(now + i * 0.09 + 0.26);
+        });
+      } catch(e) {}
+    }
+
+    function pptxShowToast(msg, showDownloadBtn = false) {
+      const banner = document.getElementById('pptxToastBanner');
+      const txt = document.getElementById('pptxToastText');
+      const btn = document.getElementById('pptxToastQuickDownload');
+      if (!banner || !txt) return;
+      txt.textContent = msg;
+      banner.classList.remove('d-none');
+      banner.classList.add('d-flex');
+      if (btn) btn.style.display = showDownloadBtn && _pptxLastDownloadUrl ? 'inline-block' : 'none';
+    }
+
+    function pptxShowError(msg) {
+      const err = document.getElementById('pptxError');
+      if (!err) return;
+      err.innerHTML = '<i class="fas fa-exclamation-triangle me-2"></i>' + _pptxEsc(msg);
+      err.style.display = 'block';
+      err.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function pptxClearMessages() {
+      const err = document.getElementById('pptxError');
+      if (err) err.style.display = 'none';
+    }
+
+    function pptxRenderResultAndSlides(d) {
+      const filename = d.filename || 'document';
+      const lower = filename.toLowerCase();
+      const isVideo = /\.(mp4|webm|mov|gif|zip)$/i.test(lower);
+      const isGif = lower.endsWith('.gif');
+      const isZip = lower.endsWith('.zip');
+      const downloadUrl = d.download_url || ('/api/studio/download/' + encodeURIComponent(filename));
+      _pptxLastFilename = filename;
+      _pptxLastDownloadUrl = downloadUrl;
+      _pptxLastMeta = d;
+
+      const directLink = document.getElementById('pptxDirectHrefFallback');
+      if (directLink) {
+        directLink.href = '#';
+        directLink.setAttribute('download', filename);
+      }
+
+      const dlBtn = document.getElementById('pptxDownloadBtn');
+      const recBtn = document.getElementById('pptxOpenVoiceRecBtn');
+      const headline = document.getElementById('pptxResultHeadline');
+      const resIcon = document.getElementById('pptxResultIcon');
+      const canMergeAudio = /\.(mp4|webm|mov)$/i.test(lower);
+      if (recBtn) recBtn.style.display = canMergeAudio ? 'inline-block' : 'none';
+      if (isVideo) {
+        if (dlBtn) dlBtn.innerHTML = `<i class="fas fa-film me-2"></i>تحميل الفيديو (${_pptxEsc((d.format || 'MP4').toUpperCase())})`;
+        if (headline) headline.textContent = '🎬 تم تصيير الفيديو بنجاح وهو جاهز للمعاينة والتحميل!';
+        if (resIcon) resIcon.className = 'fas fa-film fa-2x text-danger flex-shrink-0';
+      }
+
+      const infoEl = document.getElementById('pptxResultInfo');
+      if (infoEl) {
+        const sizeTxt = d.file_size
+          ? d.file_size >= 1048576
+            ? ` · ${(d.file_size / 1048576).toFixed(1)} MB`
+            : ` · ${(d.file_size / 1024).toFixed(1)} KB`
+          : '';
+        const dims = (d.width && d.height) ? ` · ${d.width}×${d.height}` : '';
+        const durTxt = d.duration_seconds ? ` · المدة: ${d.duration_seconds} ثانية` : '';
+        const fpsTxt = d.fps ? ` @ ${d.fps}fps` : '';
+        const fcTxt = d.frame_count ? ` · ${d.frame_count} إطار` : '';
+        const audTxt = d.has_audio ? ' · 🔊 صوت مدمج' : ' · 🔇 بدون صوت';
+        infoEl.textContent = `${filename}${dims}${durTxt}${fpsTxt}${fcTxt}${audTxt}${sizeTxt}`;
+      }
+
+      const videoBox = document.getElementById('pptxVideoPreviewBox');
+      if (videoBox) {
+        if (isVideo && d.preview_url && !isZip) {
+          videoBox.style.display = 'block';
+          if (isGif) {
+            videoBox.innerHTML = `<img src="${_pptxEsc(d.preview_url)}" alt="معاينة GIF" class="img-fluid rounded shadow-sm" style="max-height:320px;">`;
+          } else {
+            videoBox.innerHTML = `<video controls playsinline class="w-100 rounded shadow-sm" style="max-height:340px;background:#000;" src="${_pptxEsc(d.preview_url)}"></video>`;
+          }
+        } else {
+          videoBox.style.display = 'none';
+          videoBox.innerHTML = '';
+        }
+      }
+
+      const prog = document.getElementById('pptxProgress');
+      const resDiv = document.getElementById('pptxResult');
+      if (prog) prog.style.display = 'none';
+      if (resDiv) {
+        resDiv.style.display = 'block';
+        if (!d || !d._silentPreload) {
+          resDiv.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+
+      if (!d || !d._silentPreload) {
+        pptxPlayReadyChime();
+        pptxShowToast(`✅ جاهز للتحميل: ${filename}`, true);
+      }
+    }
+
+    let _studioReadyVideoFileSize = 0;
+    const _studioVerifiedBlobCache = {};
+    let _studioLastVerifiedFile = null;
+
+    function _studioInferVideoMimeAndName(filename) {
+      let name = String(filename || 'edf_video.mp4').trim();
+      if (!/\.(mp4|webm|mov|gif|zip)$/i.test(name)) name += '.mp4';
+      const lower = name.toLowerCase();
+      let mime = 'video/mp4';
+      if (lower.endsWith('.webm')) mime = 'video/webm';
+      else if (lower.endsWith('.mov')) mime = 'video/quicktime';
+      else if (lower.endsWith('.gif')) mime = 'image/gif';
+      else if (lower.endsWith('.zip')) mime = 'application/zip';
+      return { name, mime };
+    }
+
+    function _studioIsHtmlBytes(bytes) {
+      if (!bytes || bytes.length < 4) return false;
+      const head = String.fromCharCode(...bytes.slice(0, Math.min(32, bytes.length))).trimStart().toLowerCase();
+      return head.startsWith('<!doctype') || head.startsWith('<html') || head.startsWith('<head') || head.startsWith('<script') || head.startsWith('{');
+    }
+
+    function _studioHasValidVideoHeader(bytes, name) {
+      if (!bytes || bytes.length < 8) return false;
+      if (_studioIsHtmlBytes(bytes)) return false;
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.mp4') || lower.endsWith('.mov')) {
+        const box = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+        return box === 'ftyp' || box === 'moov' || box === 'mdat' || box === 'wide' || box === 'free';
+      }
+      if (lower.endsWith('.webm')) {
+        return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+      }
+      if (lower.endsWith('.gif')) {
+        return String.fromCharCode(bytes[0], bytes[1], bytes[2]) === 'GIF';
+      }
+      return true;
+    }
+
+    function _studioRevealVerifiedSaveBar(blobUrl, filename, mime, blobSize, fileObj) {
+      const bar = document.getElementById('studioVerifiedSaveBar');
+      const link = document.getElementById('studioVerifiedBlobSaveLink');
+      const info = document.getElementById('studioVerifiedSaveInfo');
+      const shareBtn = document.getElementById('studioVerifiedShareBtn');
+      _studioLastVerifiedFile = fileObj || null;
+      if (link) {
+        link.href = blobUrl;
+        link.setAttribute('download', filename);
+        link.setAttribute('type', mime);
+      }
+      if (info) {
+        const mbTxt = (blobSize / 1048576).toFixed(1);
+        info.textContent = `✅ جاهز كملف فيديو فعلي: ${filename} (${mbTxt} MB · ${mime})`;
+      }
+      if (shareBtn) {
+        let canShareFiles = false;
+        try {
+          canShareFiles = !!(fileObj && navigator.canShare && navigator.canShare({ files: [fileObj] }));
+        } catch(_) { canShareFiles = false; }
+        shareBtn.classList.toggle('d-none', !canShareFiles);
+      }
+      if (bar) bar.classList.remove('d-none');
+    }
+
+    async function studioShareVerifiedVideoFile() {
+      if (!_studioLastVerifiedFile) {
+        await studioDownloadReadyVideo();
+        return;
+      }
+      try {
+        await navigator.share({
+          files: [_studioLastVerifiedFile],
+          title: _studioLastVerifiedFile.name,
+        });
+      } catch(_) {}
+    }
+
+    function _studioSaveBlobDirect(blobUrl, filename, mime) {
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = blobUrl;
+      a.download = filename;
+      a.type = mime;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { document.body.removeChild(a); } catch(_) {}
+      }, 2000);
+    }
+
+    async function _studioFetchAndVerifyMediaDownload(previewUrl, filename, knownSize, btnEl) {
+      const { name, mime } = _studioInferVideoMimeAndName(filename);
+      const baseMediaUrl = (previewUrl || ('/api/studio/media/' + encodeURIComponent(name))).split('?')[0];
+      const cacheKey = `${name}:${knownSize || 0}`;
+
+      const cached = _studioVerifiedBlobCache[cacheKey];
+      if (cached && cached.blobUrl) {
+        _studioRevealVerifiedSaveBar(cached.blobUrl, name, mime, cached.blob.size, cached.fileObj);
+        _studioSaveBlobDirect(cached.blobUrl, name, mime);
+        pptxShowToast(`📥 بدأ حفظ ملف الفيديو (${name}) بصيغة ${mime}`, true);
+        return;
+      }
+
+      const origHtml = btnEl ? btnEl.innerHTML : '';
+      try {
+        const CHUNK = 4 * 1024 * 1024;
+        const parts = [];
+        let offset = 0;
+        let totalSize = Number(knownSize) || 0;
+
+        while (true) {
+          const reqEnd = totalSize > 0 ? Math.min(offset + CHUNK - 1, totalSize - 1) : offset + CHUNK - 1;
+          const pct = totalSize > 0 ? Math.min(99, Math.round((offset / totalSize) * 100)) : 0;
+          if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.innerHTML = totalSize > 0
+              ? `<i class="fas fa-spinner fa-spin me-1"></i>جاري سحب الفيديو ${pct}%...`
+              : `<i class="fas fa-spinner fa-spin me-1"></i>جاري جلب الفيديو...`;
+          }
+
+          const r = await fetch(baseMediaUrl, {
+            headers: { Range: `bytes=${offset}-${reqEnd}` },
+            credentials: 'same-origin',
+            cache: 'no-store',
+          });
+
+          const ct = (r.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html')) {
+            throw new Error('استجاب الخادم بصفحة HTML بدلاً من الفيديو — أعد المحاولة بعد تحديث الصفحة');
+          }
+          if (!r.ok && r.status !== 206) {
+            throw new Error(`تعذر جلب الفيديو من الخادم (HTTP ${r.status})`);
+          }
+
+          const cr = r.headers.get('content-range') || '';
+          const crMatch = /bytes\s+\d+-\d+\/(\d+)/i.exec(cr);
+          if (crMatch) {
+            totalSize = parseInt(crMatch[1], 10);
+          } else if (!totalSize) {
+            const cl = parseInt(r.headers.get('content-length') || '0', 10);
+            if (cl > 0 && r.status === 200) totalSize = cl;
+          }
+
+          const ab = await r.arrayBuffer();
+          if (ab.byteLength === 0) break;
+
+          if (offset === 0) {
+            const firstBytes = new Uint8Array(ab, 0, Math.min(32, ab.byteLength));
+            if (!_studioHasValidVideoHeader(firstBytes, name)) {
+              throw new Error('البيانات المستلمة ليست ملف فيديو صالحاً — أعد المحاولة');
+            }
+          }
+
+          parts.push(new Blob([ab], { type: mime }));
+          offset += ab.byteLength;
+          if (totalSize > 0 && offset >= totalSize) break;
+          if (r.status === 200) break;
+        }
+
+        const fullBlob = new Blob(parts, { type: mime });
+        if (fullBlob.size < 1024) {
+          throw new Error('حجم ملف الفيديو المستلم غير مكتمل');
+        }
+        const blobUrl = URL.createObjectURL(fullBlob);
+        let fileObj = null;
+        try {
+          fileObj = new File([fullBlob], name, { type: mime });
+        } catch(_) {}
+
+        _studioVerifiedBlobCache[cacheKey] = { blob: fullBlob, blobUrl, fileObj };
+        _studioRevealVerifiedSaveBar(blobUrl, name, mime, fullBlob.size, fileObj);
+        _studioSaveBlobDirect(blobUrl, name, mime);
+        pptxShowToast(`📥 تم تحميل ملف الفيديو الحقيقي (${name}) — إذا لم يبدأ الحفظ التلقائي على هاتفك اضغط زر «حفظ ملف الفيديو (.mp4)» الأخضر أدناه.`, true);
+      } catch (e) {
+        pptxShowError(e.message || 'تعذر تحميل ملف الفيديو');
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }
+    }
+
+    function pptxDownloadCurrentFile() {
+      if (!_pptxLastDownloadUrl && !_pptxLastFilename) {
+        pptxShowError('لا يوجد ملف مُنشأ بعد. اضغط على زر التصدير أولاً.');
+        return;
+      }
+      const fname = _pptxLastFilename || 'edf_live_youtube_hd_120s.mp4';
+      const fsize = (_pptxLastMeta && _pptxLastMeta.file_size) || _studioReadyVideoFileSize || 0;
+      const pUrl = (_pptxLastMeta && _pptxLastMeta.preview_url) || ('/api/studio/media/' + encodeURIComponent(fname));
+      _studioFetchAndVerifyMediaDownload(pUrl, fname, fsize, document.getElementById('pptxDownloadBtn'));
+    }
+
+    /* ───── تحويل HTML إلى فيديو (@hyperframes/producer + FFmpeg) ───── */
+    function studioDetectHtmlDurationSeconds(rawHtml) {
+      const html = String(rawHtml || '');
+      if (!html.trim()) return null;
+      const candidates = [];
+      for (const m of html.matchAll(/\bdata-(?:composition-)?duration\s*=\s*["']\s*([0-9]+(?:\.[0-9]+)?)\s*["']/gi)) {
+        const val = parseFloat(m[1]);
+        if (Number.isFinite(val) && val > 0) candidates.push(val);
+      }
+      for (const m of html.matchAll(/\bdata-end\s*=\s*["']\s*([0-9]+(?:\.[0-9]+)?)\s*["']/gi)) {
+        const val = parseFloat(m[1]);
+        if (Number.isFinite(val) && val > 0) candidates.push(val);
+      }
+      for (const m of html.matchAll(/animation(?:-duration|-delay)?\s*:[^;{}]*?([0-9]+(?:\.[0-9]+)?)\s*(ms|s)\b/gi)) {
+        const num = parseFloat(m[1]);
+        if (Number.isFinite(num) && num > 0) {
+          const sec = m[2].toLowerCase() === 'ms' ? num / 1000 : num;
+          if (sec <= 300) candidates.push(sec);
+        }
+      }
+      for (const m of html.matchAll(/setTimeout\s*\([^,]+,\s*([0-9]{3,6})\s*\)/gi)) {
+        const ms = parseFloat(m[1]);
+        if (Number.isFinite(ms) && ms >= 500 && ms <= 300000) candidates.push(ms / 1000);
+      }
+      if (!candidates.length) return null;
+      return Math.round(Math.max(...candidates) * 10) / 10;
+    }
+
+    let _studioLastDetectedVideoDur = null;
+    function studioDetectHtmlDurationHint(autoApply = false) {
+      const html = (document.getElementById('studioVideoHtmlCode')?.value || '').trim();
+      const detected = studioDetectHtmlDurationSeconds(html);
+      _studioLastDetectedVideoDur = detected;
+      const wrap = document.getElementById('studioVideoDetectedDurWrap');
+      const badge = document.getElementById('studioVideoDetectedDurBadge');
+      const durEl = document.getElementById('studioVideoDuration');
+      if (wrap && badge) {
+        if (detected && detected >= 0.5 && detected <= 300) {
+          badge.textContent = String(detected);
+          wrap.classList.remove('d-none');
+          wrap.classList.add('d-flex');
+          if (durEl && (autoApply || !durEl.dataset.userEdited)) {
+            durEl.value = String(detected);
+          }
+        } else {
+          wrap.classList.add('d-none');
+          wrap.classList.remove('d-flex');
+        }
+      }
+      return detected;
+    }
+
+    function studioApplyDetectedVideoDuration() {
+      const durEl = document.getElementById('studioVideoDuration');
+      if (_studioLastDetectedVideoDur && durEl) {
+        durEl.value = String(_studioLastDetectedVideoDur);
+        delete durEl.dataset.userEdited;
+        pptxShowToast(`⏱️ تم ضبط المدة إلى ${_studioLastDetectedVideoDur} ثانية`, false);
+      }
+    }
+
+    function studioVideoApplyPreset(w, h, dpr = 1) {
+      const wEl = document.getElementById('studioVideoWidth');
+      const hEl = document.getElementById('studioVideoHeight');
+      const dEl = document.getElementById('studioVideoDpr');
+      if (wEl) wEl.value = w;
+      if (hEl) hEl.value = h;
+      if (dEl) dEl.value = String(dpr);
+      pptxShowToast(`📐 تم ضبط أبعاد الفيديو: ${w}×${h} (DPR ${dpr}x)`, false);
+    }
+
+    async function studioVideoLoadExample() {
+      pptxClearMessages();
+      try {
+        const res = await fetch('/api/studio/html_to_video/example');
+        const d = await res.json();
+        if (!res.ok || !d.html) throw new Error(d.error || 'تعذر تحميل القالب التجريبي');
+        document.getElementById('studioVideoHtmlCode').value = d.html;
+        studioDetectHtmlDurationHint(true);
+        studioVideoPreviewInline();
+        pptxShowToast('✅ تم تحميل القالب التجريبي المتحرك (example.html)', false);
+      } catch(e) {
+        pptxShowError(e.message);
+      }
+    }
+
+    function studioVideoSyncFromDocs() {
+      const picker = document.getElementById('studioVideoHtmlFileInput');
+      if (picker) picker.click();
+    }
+
+    function studioVideoImportHtmlFile(inputEl) {
+      const file = inputEl && inputEl.files && inputEl.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function() {
+        const content = String(reader.result || '').trim();
+        if (!content) {
+          pptxShowError('الملف المختار فارغ.');
+          return;
+        }
+        document.getElementById('studioVideoHtmlCode').value = content;
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        if (baseName) document.getElementById('studioVideoFilename').value = baseName;
+        _studioVideoPregeneratedAudioId = '';
+        studioDetectHtmlDurationHint(true);
+        studioVideoPreviewInline();
+        pptxShowToast(`✅ تم استيراد كود HTML من ${file.name}`, false);
+      };
+      reader.readAsText(file, 'utf-8');
+      inputEl.value = '';
+    }
+
+    function studioVideoPreviewInline() {
+      pptxClearMessages();
+      const html = (document.getElementById('studioVideoHtmlCode').value || '').trim();
+      if (!html) {
+        pptxShowError('يرجى إدخال كود HTML أو تحميل القالب التجريبي أولاً.');
+        return;
+      }
+      const area = document.getElementById('studioVideoHtmlPreviewArea');
+      const iframe = document.getElementById('studioVideoHtmlIframe');
+      if (area) area.style.display = 'block';
+      if (iframe) iframe.srcdoc = html;
+    }
+
+    let _studioVideoUploadedAudioId = '';
+    let _studioVideoPregeneratedAudioId = '';
+
+    function studioVideoToggleAudioPanel() {
+      const mode = document.getElementById('studioVideoAudioMode')?.value || 'none';
+      const autoPanel = document.getElementById('studioVideoAutoAudioPanel');
+      const upPanel = document.getElementById('studioVideoUploadAudioPanel');
+      const mergeOpts = document.getElementById('studioVideoAudioMergeOpts');
+      if (autoPanel) autoPanel.classList.toggle('d-none', mode !== 'auto_ai');
+      if (upPanel) upPanel.classList.toggle('d-none', mode !== 'upload');
+      if (mergeOpts) mergeOpts.classList.toggle('d-none', mode === 'none');
+    }
+
+    async function studioVideoLoadNotesFile(inputEl) {
+      const file = inputEl && inputEl.files && inputEl.files[0];
+      if (!file) return;
+      pptxClearMessages();
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const res = await fetch('/api/studio/html_to_video/extract_notes', { method: 'POST', body: fd });
+        const d = await res.json();
+        if (!res.ok || !d.text) throw new Error(d.error || 'تعذر قراءة ملف الملاحظات');
+        const notesBox = document.getElementById('studioVideoAiNotes');
+        if (notesBox) {
+          const cur = (notesBox.value || '').trim();
+          notesBox.value = cur ? (cur + '\n\n' + d.text) : d.text;
+        }
+        pptxShowToast(`📄 تم استيراد الملاحظات من ${file.name}`, false);
+      } catch(e) {
+        pptxShowError(e.message);
+      } finally {
+        inputEl.value = '';
+      }
+    }
+
+    async function studioVideoAiApplyNotes() {
+      pptxClearMessages();
+      const notes = (document.getElementById('studioVideoAiNotes')?.value || '').trim();
+      const html = (document.getElementById('studioVideoHtmlCode')?.value || '').trim();
+      if (!notes) {
+        pptxShowError('اكتب الملاحظات أو التعليمات أو ارفع ملف ملاحظات لتطبيقها على الكود.');
+        return;
+      }
+      const btn = document.getElementById('studioVideoApplyNotesBtn');
+      const orig = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري تطبيق الملاحظات على الكود...'; }
+      try {
+        const width = parseInt(document.getElementById('studioVideoWidth').value, 10) || 1080;
+        const height = parseInt(document.getElementById('studioVideoHeight').value, 10) || 1080;
+        const duration = parseFloat(document.getElementById('studioVideoDuration').value) || 10;
+        const res = await fetch('/api/studio/html_to_video/ai_refine', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ html, notes, width, height, duration })
+        });
+        const d = await res.json();
+        if (!res.ok || !d.html) throw new Error(d.error || 'تعذر تطبيق الملاحظات على الكود');
+        document.getElementById('studioVideoHtmlCode').value = d.html;
+        _studioVideoPregeneratedAudioId = '';
+        studioDetectHtmlDurationHint(false);
+        studioVideoPreviewInline();
+        pptxShowToast(`✅ تم تطبيق الملاحظات على الكود عبر ${d.model || 'Gemini AI'}!`, false);
+      } catch(e) {
+        pptxShowError(e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+      }
+    }
+
+    async function studioVideoUploadAudioFile(inputEl) {
+      const file = inputEl && inputEl.files && inputEl.files[0];
+      if (!file) return;
+      pptxClearMessages();
+      const stEl = document.getElementById('studioVideoUploadStatus');
+      const wrap = document.getElementById('studioVideoUploadAudioPreviewWrap');
+      const player = document.getElementById('studioVideoUploadAudioPlayer');
+      if (stEl) stEl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري رفع ومعالجة الصوت...';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await fetch('/api/studio/html_to_video/upload_audio', { method: 'POST', body: fd });
+        const d = await res.json();
+        if (!res.ok || !d.audio_id) throw new Error(d.error || 'فشل رفع الملف الصوتي');
+        _studioVideoUploadedAudioId = d.audio_id;
+        const durTxt = d.duration_seconds ? ` (${d.duration_seconds} ثانية)` : '';
+        if (stEl) stEl.innerHTML = `<span class="text-success fw-bold"><i class="fas fa-check-circle me-1"></i>${_pptxEsc(d.original_name)}${durTxt}</span>`;
+        if (player && wrap) {
+          player.src = d.preview_url;
+          wrap.classList.remove('d-none');
+        }
+        pptxShowToast(`🎵 تم رفع الملف الصوتي بنجاح${durTxt}`, false);
+      } catch(e) {
+        _studioVideoUploadedAudioId = '';
+        if (stEl) stEl.innerHTML = `<span class="text-danger">${_pptxEsc(e.message)}</span>`;
+        pptxShowError(e.message);
+      }
+    }
+
+    async function studioVideoGenerateAudioPreview() {
+      pptxClearMessages();
+      const html = (document.getElementById('studioVideoHtmlCode')?.value || '').trim();
+      const voiceScript = (document.getElementById('studioVideoVoiceScript')?.value || '').trim();
+      const autoAudioType = document.getElementById('studioVideoAutoAudioType')?.value || 'voice_and_music';
+      if (!html && !voiceScript && autoAudioType !== 'music_only') {
+        pptxShowError('يرجى إدخال كود HTML أو كتابة نص التعليق الصوتي أولاً.');
+        return;
+      }
+      const btn = document.getElementById('studioVideoGenAudioBtn');
+      const orig = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري توليد الصوت المناسب...'; }
+      try {
+        const duration = parseFloat(document.getElementById('studioVideoDuration').value) || 10;
+        const voiceName = document.getElementById('studioVideoVoiceName')?.value || 'Kore';
+        const notes = (document.getElementById('studioVideoAiNotes')?.value || '').trim();
+        const res = await fetch('/api/studio/html_to_video/generate_audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ html, duration, autoAudioType, voiceName, voiceScript, notes })
+        });
+        const d = await res.json();
+        if (!res.ok || !d.audio_id) throw new Error(d.error || 'تعذر توليد الصوت الآلي');
+        _studioVideoPregeneratedAudioId = d.audio_id;
+        const scriptEl = document.getElementById('studioVideoVoiceScript');
+        if (scriptEl && d.script && !voiceScript) {
+          scriptEl.value = d.script;
+        }
+        const wrap = document.getElementById('studioVideoAiAudioPreviewWrap');
+        const info = document.getElementById('studioVideoAiAudioInfo');
+        const player = document.getElementById('studioVideoAiAudioPlayer');
+        if (info) info.textContent = `🎧 صوت جاهز للدمج (${d.duration_seconds} ثانية · النبرة: ${d.voice_name} · المزاج: ${d.mood})`;
+        if (player && wrap) {
+          player.src = d.preview_url;
+          wrap.classList.remove('d-none');
+        }
+        pptxShowToast('✅ تم توليد الصوت المناسب للمحتوى — يمكنك الاستماع له الآن ثم تصدير الفيديو!', false);
+      } catch(e) {
+        pptxShowError(e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+      }
+    }
+
+    async function studioVideoAiGenerate() {
+      pptxClearMessages();
+      const promptEl = document.getElementById('studioVideoAiPrompt');
+      const prompt = (promptEl ? promptEl.value : '').trim();
+      const notes = (document.getElementById('studioVideoAiNotes')?.value || '').trim();
+      if (!prompt && !notes) {
+        pptxShowError('اكتب فكرة الفيديو أو ملاحظات الذكاء الاصطناعي المطلوب توليدها.');
+        return;
+      }
+      const btn = document.getElementById('studioVideoAiBtn');
+      const orig = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري التصميم...'; }
+      try {
+        const width = parseInt(document.getElementById('studioVideoWidth').value, 10) || 1080;
+        const height = parseInt(document.getElementById('studioVideoHeight').value, 10) || 1080;
+        const duration = parseFloat(document.getElementById('studioVideoDuration').value) || 10;
+        const res = await fetch('/api/studio/html_to_video/ai_generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, notes, width, height, duration })
+        });
+        const d = await res.json();
+        if (!res.ok || !d.html) throw new Error(d.error || 'تعذر توليد كود HTML متحرك');
+        document.getElementById('studioVideoHtmlCode').value = d.html;
+        _studioVideoPregeneratedAudioId = '';
+        studioDetectHtmlDurationHint(false);
+        studioVideoPreviewInline();
+        pptxShowToast('✅ تم توليد تصميم HTML المتحرك — جاهز للتحويل إلى فيديو!', false);
+      } catch(e) {
+        pptxShowError(e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+      }
+    }
+
+    async function studioRenderHtmlToVideo() {
+      pptxClearMessages();
+      const html = (document.getElementById('studioVideoHtmlCode').value || '').trim();
+      if (!html) {
+        pptxShowError('يرجى لصق كود HTML أو الضغط على «قالب تجريبي متحرك» أولاً.');
+        return;
+      }
+      const audioMode = document.getElementById('studioVideoAudioMode')?.value || 'none';
+      if (audioMode === 'upload' && !_studioVideoUploadedAudioId) {
+        pptxShowError('يرجى اختيار ورفع الملف الصوتي من الهاتف أو الجهاز أولاً، أو تغيير وضع الصوت.');
+        return;
+      }
+
+      const btn = document.getElementById('studioRenderVideoBtn');
+      const origHtml = btn ? btn.innerHTML : '';
+      if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>جاري تحويل HTML إلى فيديو...'; }
+
+      const progWrap = document.getElementById('studioVideoProgressWrap');
+      const progBar = document.getElementById('studioVideoProgressBar');
+      const progLbl = document.getElementById('studioVideoProgressLabel');
+      const progPct = document.getElementById('studioVideoProgressPct');
+      const resDiv = document.getElementById('pptxResult');
+      if (resDiv) resDiv.style.display = 'none';
+      if (progWrap) progWrap.style.display = 'block';
+      if (progBar) progBar.style.width = '4%';
+      if (progPct) progPct.textContent = '4%';
+      if (progLbl) progLbl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>بدء محرك Chrome + FFmpeg...';
+
+      try {
+        const payload = {
+          html,
+          filename: (document.getElementById('studioVideoFilename').value || 'studio_video').trim() || 'studio_video',
+          width: parseInt(document.getElementById('studioVideoWidth').value, 10) || 1080,
+          height: parseInt(document.getElementById('studioVideoHeight').value, 10) || 1080,
+          duration: parseFloat(document.getElementById('studioVideoDuration').value) || 10,
+          durationMode: document.getElementById('studioVideoDurationMode')?.value || 'exact',
+          fps: parseInt(document.getElementById('studioVideoFps').value, 10) || 30,
+          deviceScaleFactor: parseInt(document.getElementById('studioVideoDpr').value, 10) || 1,
+          format: document.getElementById('studioVideoFormat').value || 'mp4',
+          quality: document.getElementById('studioVideoQuality').value || 'standard',
+          videoFrameFormat: document.getElementById('studioVideoFrameFormat').value || 'png',
+          removeMargins: document.getElementById('studioVideoRemoveMargins').checked,
+          audioMode,
+          autoAudioType: document.getElementById('studioVideoAutoAudioType')?.value || 'voice_and_music',
+          voiceName: document.getElementById('studioVideoVoiceName')?.value || 'Kore',
+          voiceScript: (document.getElementById('studioVideoVoiceScript')?.value || '').trim(),
+          uploadedAudioId: _studioVideoUploadedAudioId,
+          pregeneratedAudioId: _studioVideoPregeneratedAudioId,
+          audioFitMode: document.getElementById('studioVideoAudioFitMode')?.value || 'fit_pad_trim',
+          audioVolume: parseFloat(document.getElementById('studioVideoAudioVolume')?.value || '1.0') || 1.0,
+          aiNotes: (document.getElementById('studioVideoAiNotes')?.value || '').trim(),
+        };
+
+        const startRes = await fetch('/api/studio/html_to_video/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.job_id) {
+          throw new Error(startData.error || 'تعذر بدء مهمة تصيير الفيديو');
+        }
+
+        const jobId = startData.job_id;
+        let pollCount = 0;
+        while (true) {
+          const delayMs = pollCount < 10 ? 200 : 450;
+          pollCount++;
+          await new Promise(r => setTimeout(r, delayMs));
+          const stRes = await fetch(`/api/studio/html_to_video/status/${encodeURIComponent(jobId)}`);
+          const st = await stRes.json();
+          if (!stRes.ok) throw new Error(st.error || 'فقدت متابعة مهمة الفيديو');
+
+          const pct = Math.max(2, Math.min(100, Number(st.percent || 0)));
+          if (progBar) progBar.style.width = `${pct}%`;
+          if (progPct) progPct.textContent = `${pct}%`;
+          if (progLbl) progLbl.innerHTML = `<i class="fas fa-film me-1"></i>${_pptxEsc(st.stage || 'جاري الالتقاط والترميز...')}`;
+
+          if (st.status === 'done') {
+            if (progWrap) progWrap.style.display = 'none';
+            studioSyncBannerWithVideoResult(st);
+            studioRefreshSavedVideosList();
+            pptxRenderResultAndSlides(st);
+            break;
+          }
+          if (st.status === 'error') {
+            throw new Error(st.error || 'فشل تحويل HTML إلى فيديو');
+          }
+        }
+      } catch(e) {
+        if (progWrap) progWrap.style.display = 'none';
+        pptxShowError(e.message || 'حدث خطأ أثناء تحويل HTML إلى فيديو');
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+      }
+    }
+
+    let _studioReadyVideoDownloadUrl = '/api/studio/download/edf_live_youtube_hd_120s.mp4';
+    let _studioReadyVideoPreviewUrl = '/api/studio/media/edf_live_youtube_hd_120s.mp4';
+    let _studioReadyVideoFilename = 'edf_live_youtube_hd_120s.mp4';
+    let _studioSavedVideosList = [];
+
+    function _studioSetReadyStatus(msg, isError = false) {
+      const stEl = document.getElementById('studioVideoReadyStatus');
+      if (!stEl) return;
+      if (!msg) {
+        stEl.classList.add('d-none');
+        stEl.textContent = '';
+        return;
+      }
+      stEl.classList.remove('d-none', 'text-info', 'text-danger', 'text-success');
+      stEl.classList.add(isError ? 'text-danger' : 'text-info');
+      stEl.textContent = msg;
+    }
+
+    function studioSyncBannerWithVideoResult(d) {
+      if (!d) return;
+      const banner = document.getElementById('studioVideoReadyBanner');
+      const readyTitle = document.getElementById('studioVideoReadyTitle');
+      const readyPlayer = document.getElementById('studioVideoReadyPlayer');
+      const readyDl = document.getElementById('studioVideoReadyDownloadBtn');
+      const audioRow = document.getElementById('studioVideoReadyAudioRow');
+      const audioPlayer = document.getElementById('studioVideoReadyAudioPlayer');
+      if (d.download_url) _studioReadyVideoDownloadUrl = d.download_url;
+      if (d.preview_url) _studioReadyVideoPreviewUrl = d.preview_url;
+      if (d.filename) _studioReadyVideoFilename = d.filename;
+      if (d.file_size) _studioReadyVideoFileSize = Number(d.file_size) || 0;
+      if (readyTitle) {
+        const dims = (d.width && d.height) ? ` · ${d.width}×${d.height} HD` : '';
+        const durTxt = d.duration_seconds ? `${d.duration_seconds} ثانية` : '';
+        const szTxt = d.file_size ? ` · ${(d.file_size / 1048576).toFixed(1)} MB` : '';
+        const audStatus = d.has_audio === true ? ' · 🔊 صوت مدمج' : d.has_audio === false ? ' · 🔇 بدون صوت (YouTube HD)' : '';
+        const metaParts = [durTxt, dims.replace(/^ · /, ''), audStatus.replace(/^ · /, ''), szTxt.replace(/^ · /, '')].filter(Boolean).join(' · ');
+        readyTitle.textContent = metaParts ? `${_studioReadyVideoFilename} (${metaParts})` : _studioReadyVideoFilename;
+      }
+      if (readyPlayer && d.preview_url) {
+        const curSrc = readyPlayer.getAttribute('src') || '';
+        const baseTarget = d.preview_url.split('?')[0];
+        const curBase = curSrc.split('?')[0];
+        if (curBase !== baseTarget || readyPlayer.error || !curSrc) {
+          readyPlayer.src = `${baseTarget}?v=${encodeURIComponent(String(d.file_size || Date.now()))}`;
+          try { readyPlayer.load(); } catch(_) {}
+        }
+      }
+      if (readyDl) {
+        readyDl.setAttribute('title', `تحميل ${_studioReadyVideoFilename} كملف فيديو حقيقي`);
+      }
+      const saveBar = document.getElementById('studioVerifiedSaveBar');
+      const cached = _studioVerifiedBlobCache[`${_studioReadyVideoFilename}:${_studioReadyVideoFileSize || 0}`];
+      if (cached && cached.blobUrl) {
+        const { name, mime } = _studioInferVideoMimeAndName(_studioReadyVideoFilename);
+        _studioRevealVerifiedSaveBar(cached.blobUrl, name, mime, cached.blob.size, cached.fileObj);
+      } else if (saveBar) {
+        saveBar.classList.add('d-none');
+      }
+      if (audioRow && audioPlayer) {
+        if (d.has_audio && d.audio_url) {
+          audioRow.classList.remove('d-none');
+          if (audioPlayer.getAttribute('src') !== d.audio_url) {
+            audioPlayer.src = d.audio_url;
+            try { audioPlayer.load(); } catch(_) {}
+          }
+        } else {
+          audioRow.classList.add('d-none');
+        }
+      }
+      const sel = document.getElementById('studioSavedVideosSelect');
+      if (sel && _studioReadyVideoFilename) {
+        const hasOpt = Array.from(sel.options).some((o) => o.value === _studioReadyVideoFilename);
+        if (hasOpt) sel.value = _studioReadyVideoFilename;
+      }
+      _studioSetReadyStatus('');
+      if (banner) banner.classList.remove('d-none');
+    }
+
+    function studioSelectSavedVideo(filename) {
+      if (!filename) return;
+      const found = _studioSavedVideosList.find((v) => v.filename === filename);
+      const item = found || {
+        filename,
+        download_url: `/api/studio/download/${encodeURIComponent(filename)}`,
+        preview_url: `/api/studio/media/${encodeURIComponent(filename)}`,
+        has_audio: filename === 'edf_live_youtube_hd_120s.mp4' ? false : undefined,
+        duration_seconds: filename === 'edf_live_youtube_hd_120s.mp4' ? 120 : undefined,
+        width: filename === 'edf_live_youtube_hd_120s.mp4' ? 1920 : undefined,
+        height: filename === 'edf_live_youtube_hd_120s.mp4' ? 1080 : undefined,
+      };
+      _pptxLastFilename = item.filename;
+      _pptxLastDownloadUrl = item.download_url;
+      studioSyncBannerWithVideoResult(item);
+      studioPreviewReadyVideo();
+    }
+
+    async function studioRefreshSavedVideosList() {
+      try {
+        const res = await fetch('/api/studio/videos');
+        const d = await res.json();
+        const videos = Array.isArray(d.videos) ? d.videos : [];
+        _studioSavedVideosList = videos;
+        const wrap = document.getElementById('studioSavedVideosWrap');
+        const sel = document.getElementById('studioSavedVideosSelect');
+        if (wrap && sel) {
+          if (videos.length > 0) {
+            sel.innerHTML = videos.map((v) => {
+              const mb = v.file_size ? ` (${(v.file_size / 1048576).toFixed(1)} MB)` : '';
+              return `<option value="${_pptxEsc(v.filename)}">${_pptxEsc(v.filename + mb)}</option>`;
+            }).join('');
+            wrap.classList.remove('d-none');
+            const chosen = videos.find((v) => v.filename === _studioReadyVideoFilename) || videos[0];
+            if (chosen) {
+              sel.value = chosen.filename;
+              if (!_studioReadyVideoLoadedFromApi) {
+                studioSyncBannerWithVideoResult(Object.assign({}, chosen, {
+                  width: chosen.is_default_edf ? 1920 : undefined,
+                  height: chosen.is_default_edf ? 1080 : undefined,
+                  duration_seconds: chosen.is_default_edf ? 120 : undefined,
+                  has_audio: chosen.is_default_edf ? false : undefined,
+                }));
+              }
+            }
+          } else {
+            wrap.classList.add('d-none');
+            _studioSetReadyStatus('⏳ جاري تجهيز الفيديو الجاهز على الخادم...');
+          }
+        }
+      } catch(_) {}
+    }
+
+    function studioPreviewReadyVideo() {
+      const banner = document.getElementById('studioVideoReadyBanner');
+      const player = document.getElementById('studioVideoReadyPlayer');
+      if (banner) {
+        banner.classList.remove('d-none');
+      }
+      if (!player) return;
+
+      player.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const basePreview = (_studioReadyVideoPreviewUrl || '/api/studio/media/edf_live_youtube_hd_120s.mp4').split('?')[0];
+      const curSrc = player.getAttribute('src') || '';
+
+      if (!curSrc || curSrc.split('?')[0] !== basePreview || player.error || player.networkState === 3) {
+        _studioSetReadyStatus('⏳ جاري تحميل الفيديو للمعاينة...');
+        player.src = `${basePreview}?t=${Date.now()}`;
+        try { player.load(); } catch(_) {}
+      }
+
+      const startPlayback = () => {
+        try {
+          if (player.readyState >= 1 && player.duration && player.currentTime >= player.duration - 0.5) {
+            player.currentTime = 0;
+          }
+          const p = player.play();
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              _studioSetReadyStatus('');
+            }).catch(() => {
+              player.muted = true;
+              const mp = player.play();
+              if (mp && typeof mp.then === 'function') {
+                mp.then(() => {
+                  _studioSetReadyStatus('تم التشغيل — يمكنك التحكم بالصوت والتقديم من شريط الفيديو.');
+                }).catch(() => {
+                  _studioSetReadyStatus('اضغط زر التشغيل ▶ على مشغل الفيديو مباشرة.', false);
+                });
+              }
+            });
+          }
+        } catch(_) {
+          _studioSetReadyStatus('اضغط زر التشغيل ▶ على مشغل الفيديو للمعاينة.');
+        }
+      };
+
+      if (player.readyState >= 2) {
+        startPlayback();
+      } else {
+        _studioSetReadyStatus('⏳ جاري تجهيز بث الفيديو للمعاينة...');
+        const onReady = () => {
+          player.removeEventListener('canplay', onReady);
+          startPlayback();
+        };
+        player.addEventListener('canplay', onReady, { once: true });
+        setTimeout(() => {
+          if (player.paused && player.readyState >= 1) startPlayback();
+        }, 700);
+      }
+    }
+
+    function studioDownloadReadyVideo() {
+      pptxClearMessages();
+      const previewUrl = _studioReadyVideoPreviewUrl || '/api/studio/media/edf_live_youtube_hd_120s.mp4';
+      const fname = _studioReadyVideoFilename || 'edf_live_youtube_hd_120s.mp4';
+      const btn = document.getElementById('studioVideoReadyBlobBtn');
+      _studioFetchAndVerifyMediaDownload(previewUrl, fname, _studioReadyVideoFileSize, btn);
+    }
+
+    let _studioReadyEdfLoadedOnce = false;
+    let _studioReadyVideoLoadedFromApi = false;
+    async function studioLoadReadyEdfVideo(forceReload = false) {
+      studioRefreshSavedVideosList();
+      if (!forceReload && _studioReadyEdfLoadedOnce) {
+        const banner = document.getElementById('studioVideoReadyBanner');
+        if (banner) banner.classList.remove('d-none');
+        return;
+      }
+      _studioReadyEdfLoadedOnce = true;
+
+      try {
+        const res = await fetch('/api/studio/html_to_video/ready_edf');
+        const d = await res.json();
+        if (!res.ok || !d.download_url) {
+          if (forceReload) pptxShowError(d.error || 'تعذر تحميل الفيديو الجاهز');
+          return;
+        }
+        _studioReadyVideoLoadedFromApi = true;
+
+        const fnEl = document.getElementById('studioVideoFilename');
+        if (fnEl && (forceReload || fnEl.value === 'studio_video' || !fnEl.value.trim())) fnEl.value = 'edf_live_youtube_hd_120s';
+        const wEl = document.getElementById('studioVideoWidth');
+        const hEl = document.getElementById('studioVideoHeight');
+        const durEl = document.getElementById('studioVideoDuration');
+        const fpsEl = document.getElementById('studioVideoFps');
+        const audioModeEl = document.getElementById('studioVideoAudioMode');
+        if (wEl) wEl.value = String(d.width || 1920);
+        if (hEl) hEl.value = String(d.height || 1080);
+        if (durEl) durEl.value = String(d.duration_seconds || 120);
+        if (fpsEl) fpsEl.value = String(d.fps || 30);
+        if (audioModeEl) {
+          audioModeEl.value = d.has_audio ? 'auto_ai' : 'none';
+          studioVideoToggleAudioPanel();
+        }
+        _studioVideoPregeneratedAudioId = d.audio_id || '';
+
+        const audioWrap = document.getElementById('studioVideoAiAudioPreviewWrap');
+        if (audioWrap && !d.has_audio) audioWrap.classList.add('d-none');
+
+        studioSyncBannerWithVideoResult(d);
+        studioRefreshSavedVideosList();
+        pptxRenderResultAndSlides(Object.assign({}, d, { _silentPreload: !forceReload }));
+        if (forceReload) {
+          studioPreviewReadyVideo();
+        }
+      } catch(e) {
+        _studioReadyEdfLoadedOnce = false;
+        if (forceReload) pptxShowError(e.message || 'تعذر تحميل الفيديو الجاهز');
+      }
+    }
+
+    async function studioGenerateLiveEdfLabVideo(overridePayload = null) {
+      pptxClearMessages();
+      const btn = document.getElementById('studioGenerateEdfLiveBtn');
+      const origHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>جاري توليد فيديو بيئة EDF (دقيقتان · 1080p HD)...';
+      }
+
+      const wEl = document.getElementById('studioVideoWidth');
+      const hEl = document.getElementById('studioVideoHeight');
+      const fpsEl = document.getElementById('studioVideoFps');
+      const durEl = document.getElementById('studioVideoDuration');
+      const fnEl = document.getElementById('studioVideoFilename');
+      if (wEl) wEl.value = '1920';
+      if (hEl) hEl.value = '1080';
+      if (fpsEl) fpsEl.value = '30';
+      if (durEl) durEl.value = '120';
+      if (fnEl) fnEl.value = 'EDF_Lab_YouTube_1080p_120s';
+
+      const progWrap = document.getElementById('studioVideoProgressWrap');
+      const progBar = document.getElementById('studioVideoProgressBar');
+      const progLbl = document.getElementById('studioVideoProgressLabel');
+      const progPct = document.getElementById('studioVideoProgressPct');
+      const resDiv = document.getElementById('pptxResult');
+      if (resDiv) resDiv.style.display = 'none';
+      if (progWrap) {
+        progWrap.style.display = 'block';
+        progWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (progBar) progBar.style.width = '5%';
+      if (progPct) progPct.textContent = '5%';
+      if (progLbl) progLbl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري ربط بيئة عمل EDF الفعلية وتحضير فيديو 1080p HD (دقيقتان بدون صوت)...';
+
+      try {
+        const reqBody = Object.assign({ silent: true, durationSeconds: 120, youtubeHd: true }, overridePayload || {});
+        const startRes = await fetch('/api/studio/edf_lab_video/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(reqBody),
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.job_id) {
+          throw new Error(startData.error || 'تعذر بدء توليد فيديو بيئة EDF الفعلية');
+        }
+
+        const jobId = startData.job_id;
+        let pollCount = 0;
+        while (true) {
+          const delayMs = pollCount < 10 ? 350 : 650;
+          pollCount++;
+          await new Promise((r) => setTimeout(r, delayMs));
+          const stRes = await fetch(`/api/studio/html_to_video/status/${encodeURIComponent(jobId)}`);
+          const st = await stRes.json();
+          if (!stRes.ok) throw new Error(st.error || 'فقدت متابعة توليد فيديو EDF');
+
+          const pct = Math.max(4, Math.min(100, Number(st.percent || 0)));
+          if (progBar) progBar.style.width = `${pct}%`;
+          if (progPct) progPct.textContent = `${pct}%`;
+          if (progLbl) progLbl.innerHTML = `<i class="fas fa-film me-1"></i>${_pptxEsc(st.stage || 'جاري تصيير الإطارات بدقة 1080p HD...')}`;
+
+          if (st.status === 'done') {
+            if (progWrap) progWrap.style.display = 'none';
+            studioSyncBannerWithVideoResult(st);
+            studioRefreshSavedVideosList();
+            pptxRenderResultAndSlides(st);
+            studioPreviewReadyVideo();
+            break;
+          }
+          if (st.status === 'error') {
+            throw new Error(st.error || 'فشل توليد فيديو بيئة EDF');
+          }
+        }
+      } catch (e) {
+        if (progWrap) progWrap.style.display = 'none';
+        pptxShowError(e.message || 'حدث خطأ أثناء توليد فيديو بيئة EDF');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
+    }
+
+    let _studioRecMediaRecorder = null;
+    let _studioRecStream = null;
+    let _studioRecChunks = [];
+    let _studioRecBlob = null;
+    let _studioRecBlobExt = 'webm';
+    let _studioApprovedRecAudioId = '';
+    let _studioRecTimerId = null;
+    let _studioRecSeconds = 0;
+    let _studioRecAudioCtx = null;
+    let _studioRecMeterRaf = 0;
+
+    function studioToggleVoiceRecorderPanel(forceOpen) {
+      const panel = document.getElementById('studioVoiceRecorderPanel');
+      if (!panel) return;
+      const shouldShow = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('d-none');
+      panel.classList.toggle('d-none', !shouldShow);
+      if (shouldShow) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function studioOpenVoiceRecorderForResult() {
+      const banner = document.getElementById('studioVideoReadyBanner');
+      if (banner) banner.classList.remove('d-none');
+      studioToggleVoiceRecorderPanel(true);
+    }
+
+    function _studioFormatTimer(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = String(sec % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function _studioStopRecResources() {
+      if (_studioRecTimerId) {
+        clearInterval(_studioRecTimerId);
+        _studioRecTimerId = null;
+      }
+      if (_studioRecMeterRaf) {
+        cancelAnimationFrame(_studioRecMeterRaf);
+        _studioRecMeterRaf = 0;
+      }
+      if (_studioRecAudioCtx) {
+        try { _studioRecAudioCtx.close(); } catch(_) {}
+        _studioRecAudioCtx = null;
+      }
+      if (_studioRecStream) {
+        try { _studioRecStream.getTracks().forEach((t) => t.stop()); } catch(_) {}
+        _studioRecStream = null;
+      }
+    }
+
+    async function studioStartVoiceRecording() {
+      pptxClearMessages();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        pptxShowError('المتصفح الحالي لا يدعم تسجيل الصوت المباشر من الميكروفون.');
+        return;
+      }
+      studioResetVoiceRecording();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        _studioRecStream = stream;
+        _studioRecChunks = [];
+
+        const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+        const chosenMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        _studioRecBlobExt = chosenMime.includes('mp4') ? 'm4a' : chosenMime.includes('ogg') ? 'ogg' : 'webm';
+        const mr = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+        _studioRecMediaRecorder = mr;
+
+        mr.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) _studioRecChunks.push(ev.data);
+        };
+        mr.onstop = () => {
+          _studioStopRecResources();
+          const mime = mr.mimeType || chosenMime || 'audio/webm';
+          _studioRecBlob = new Blob(_studioRecChunks, { type: mime });
+          const url = URL.createObjectURL(_studioRecBlob);
+          const aud = document.getElementById('studioRecPreviewAudio');
+          const wrap = document.getElementById('studioRecApproveWrap');
+          if (aud) aud.src = url;
+          if (wrap) wrap.classList.remove('d-none');
+
+          const readyVid = document.getElementById('studioVideoReadyPlayer');
+          if (readyVid && !readyVid.paused) {
+            try { readyVid.pause(); readyVid.muted = false; } catch(_) {}
+          }
+          const stLbl = document.getElementById('studioRecLiveState');
+          if (stLbl) stLbl.textContent = 'انتهى التسجيل — استمع للصوت ثم اضغط «موافقة»';
+          const startBtn = document.getElementById('studioRecStartBtn');
+          const pauseBtn = document.getElementById('studioRecPauseBtn');
+          const stopBtn = document.getElementById('studioRecStopBtn');
+          if (startBtn) startBtn.classList.remove('d-none');
+          if (pauseBtn) pauseBtn.classList.add('d-none');
+          if (stopBtn) stopBtn.classList.add('d-none');
+        };
+
+        // Live meter visualization
+        const meterCanvas = document.getElementById('studioRecMeterCanvas');
+        if (meterCanvas && (window.AudioContext || window.webkitAudioContext)) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          const actx = new AC();
+          _studioRecAudioCtx = actx;
+          const src = actx.createMediaStreamSource(stream);
+          const analyser = actx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          const mctx = meterCanvas.getContext('2d');
+          const drawMeter = () => {
+            if (!_studioRecAudioCtx) return;
+            analyser.getByteFrequencyData(dataArr);
+            mctx.fillStyle = '#0f172a';
+            mctx.fillRect(0, 0, meterCanvas.width, meterCanvas.height);
+            const bars = 24;
+            const bw = Math.floor((meterCanvas.width - 12) / bars);
+            for (let i = 0; i < bars; i++) {
+              const val = dataArr[i] || 0;
+              const h = Math.max(3, Math.round((val / 255) * (meterCanvas.height - 6)));
+              mctx.fillStyle = val > 180 ? '#ef4444' : val > 95 ? '#facc15' : '#22c55e';
+              mctx.fillRect(6 + i * bw, meterCanvas.height - 3 - h, Math.max(2, bw - 3), h);
+            }
+            _studioRecMeterRaf = requestAnimationFrame(drawMeter);
+          };
+          drawMeter();
+        }
+
+        mr.start(250);
+        _studioRecSeconds = 0;
+        const timerBadge = document.getElementById('studioRecTimerBadge');
+        if (timerBadge) timerBadge.textContent = '00:00';
+        _studioRecTimerId = setInterval(() => {
+          if (_studioRecMediaRecorder && _studioRecMediaRecorder.state === 'recording') {
+            _studioRecSeconds++;
+            if (timerBadge) timerBadge.textContent = _studioFormatTimer(_studioRecSeconds);
+          }
+        }, 1000);
+
+        const startBtn = document.getElementById('studioRecStartBtn');
+        const pauseBtn = document.getElementById('studioRecPauseBtn');
+        const stopBtn = document.getElementById('studioRecStopBtn');
+        const stLbl = document.getElementById('studioRecLiveState');
+        if (startBtn) startBtn.classList.add('d-none');
+        if (pauseBtn) {
+          pauseBtn.classList.remove('d-none');
+          pauseBtn.innerHTML = '<i class="fas fa-pause me-1"></i>إيقاف مؤقت';
+        }
+        if (stopBtn) stopBtn.classList.remove('d-none');
+        if (stLbl) stLbl.innerHTML = '<span class="text-danger fw-bold">● جاري التسجيل الآن...</span>';
+
+        const syncCheck = document.getElementById('studioRecSyncPlayVideo');
+        const readyVid = document.getElementById('studioVideoReadyPlayer');
+        if (syncCheck && syncCheck.checked && readyVid) {
+          try {
+            readyVid.currentTime = 0;
+            readyVid.muted = true;
+            readyVid.play().catch(() => {});
+          } catch(_) {}
+        }
+      } catch (e) {
+        _studioStopRecResources();
+        pptxShowError('تعذر الوصول إلى الميكروفون: ' + (e.message || 'تأكد من منح إذن الميكروفون للمتصفح'));
+      }
+    }
+
+    function studioTogglePauseVoiceRecording() {
+      const mr = _studioRecMediaRecorder;
+      const pauseBtn = document.getElementById('studioRecPauseBtn');
+      const stLbl = document.getElementById('studioRecLiveState');
+      if (!mr) return;
+      if (mr.state === 'recording') {
+        mr.pause();
+        if (pauseBtn) pauseBtn.innerHTML = '<i class="fas fa-play me-1"></i>استئناف التسجيل';
+        if (stLbl) stLbl.textContent = 'التسجيل متوقف مؤقتاً';
+      } else if (mr.state === 'paused') {
+        mr.resume();
+        if (pauseBtn) pauseBtn.innerHTML = '<i class="fas fa-pause me-1"></i>إيقاف مؤقت';
+        if (stLbl) stLbl.innerHTML = '<span class="text-danger fw-bold">● جاري التسجيل الآن...</span>';
+      }
+    }
+
+    function studioStopVoiceRecording() {
+      if (_studioRecMediaRecorder && _studioRecMediaRecorder.state !== 'inactive') {
+        _studioRecMediaRecorder.stop();
+      } else {
+        _studioStopRecResources();
+      }
+    }
+
+    function studioResetVoiceRecording() {
+      _studioStopRecResources();
+      _studioRecBlob = null;
+      _studioApprovedRecAudioId = '';
+      _studioRecSeconds = 0;
+      const timerBadge = document.getElementById('studioRecTimerBadge');
+      const approveWrap = document.getElementById('studioRecApproveWrap');
+      const mergeWrap = document.getElementById('studioRecMergeWrap');
+      const approvedBadge = document.getElementById('studioRecApprovedBadge');
+      const approveBtn = document.getElementById('studioRecApproveBtn');
+      const stLbl = document.getElementById('studioRecLiveState');
+      if (timerBadge) timerBadge.textContent = '00:00';
+      if (approveWrap) approveWrap.classList.add('d-none');
+      if (mergeWrap) mergeWrap.classList.add('d-none');
+      if (approvedBadge) approvedBadge.classList.add('d-none');
+      if (approveBtn) {
+        approveBtn.disabled = false;
+        approveBtn.innerHTML = '<i class="fas fa-check-circle me-1"></i>موافقة على هذا الصوت';
+      }
+      if (stLbl) stLbl.textContent = 'جاهز للتسجيل من الميكروفون';
+    }
+
+    async function studioApproveRecordedVoice() {
+      pptxClearMessages();
+      if (!_studioRecBlob || _studioRecBlob.size < 200) {
+        pptxShowError('لا يوجد تسجيل صوتي صالح للموافقة عليه.');
+        return;
+      }
+      const btn = document.getElementById('studioRecApproveBtn');
+      const orig = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري حفظ واعتماد الصوت...';
+      }
+      try {
+        const fd = new FormData();
+        const fileName = `recorded_voice_${Date.now()}.${_studioRecBlobExt || 'webm'}`;
+        fd.append('file', _studioRecBlob, fileName);
+        const res = await fetch('/api/studio/html_to_video/upload_audio', { method: 'POST', body: fd });
+        const d = await res.json();
+        if (!res.ok || !d.audio_id) throw new Error(d.error || 'فشل حفظ التسجيل الصوتي');
+
+        _studioApprovedRecAudioId = d.audio_id;
+        _studioVideoUploadedAudioId = d.audio_id;
+
+        const approvedBadge = document.getElementById('studioRecApprovedBadge');
+        const mergeWrap = document.getElementById('studioRecMergeWrap');
+        if (approvedBadge) approvedBadge.classList.remove('d-none');
+        if (mergeWrap) {
+          mergeWrap.classList.remove('d-none');
+          mergeWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        if (btn) btn.innerHTML = '<i class="fas fa-check-double me-1"></i>تمت الموافقة ✓';
+        pptxShowToast('✅ تمت الموافقة على التسجيل الصوتي — اختر وضع الدمج واضغط «دمج الصوت داخل الفيديو الآن».', false);
+      } catch (e) {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+        pptxShowError(e.message || 'تعذر حفظ الصوت المسجل');
+      }
+    }
+
+    async function studioMergeApprovedVoiceIntoVideo() {
+      pptxClearMessages();
+      if (!_studioApprovedRecAudioId) {
+        pptxShowError('يرجى تسجيل الصوت والضغط على «موافقة على هذا الصوت» أولاً.');
+        return;
+      }
+      const targetVideo = (_studioReadyVideoFilename || _pptxLastFilename || '').trim();
+      if (!targetVideo || !/\.(mp4|webm|mov)$/i.test(targetVideo)) {
+        pptxShowError('لا يوجد فيديو جاهز حالياً — قم بتوليد الفيديو أولاً.');
+        return;
+      }
+      const btn = document.getElementById('studioRecMergeBtn');
+      const orig = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>جاري دمج صوتك داخل الفيديو...';
+      }
+      try {
+        const mergeMode = document.getElementById('studioRecMergeMode')?.value || 'mix';
+        const recordedVolume = parseFloat(document.getElementById('studioRecMergeVol')?.value || '1.25') || 1.25;
+
+        const res = await fetch('/api/studio/video/merge_audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoFilename: targetVideo,
+            audioId: _studioApprovedRecAudioId,
+            mergeMode,
+            recordedVolume,
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok || !d.download_url) throw new Error(d.error || 'فشل دمج الصوت داخل الفيديو');
+
+        studioSyncBannerWithVideoResult(d);
+        studioRefreshSavedVideosList();
+        pptxRenderResultAndSlides(d);
+        const readyVid = document.getElementById('studioVideoReadyPlayer');
+        if (readyVid) {
+          readyVid.muted = false;
+        }
+        studioPreviewReadyVideo();
+        pptxShowToast(`🎬 تم دمج صوتك داخل الفيديو بنجاح (${d.filename}) وهو جاهز للتحميل!`, true);
+      } catch (e) {
+        pptxShowError(e.message || 'حدث خطأ أثناء دمج الصوت داخل الفيديو');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      }
+    }
+
+    window.addEventListener('message', function(event) {
+      if (event.origin !== window.location.origin) return;
+      if (event.data && event.data.type === 'GENERATE_EDF_LIVE_VIDEO') {
+        studioGenerateLiveEdfLabVideo(event.data.payload || null);
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+      const player = document.getElementById('studioVideoReadyPlayer');
+      if (player) {
+        player.addEventListener('playing', () => _studioSetReadyStatus(''));
+        player.addEventListener('canplay', () => _studioSetReadyStatus(''));
+        player.addEventListener('waiting', () => _studioSetReadyStatus('⏳ جاري تخزين بث الفيديو...'));
+        player.addEventListener('error', () => {
+          if (player.getAttribute('src')) {
+            _studioSetReadyStatus('تعذر تحميل ملف الفيديو حالياً — اضغط زر «معاينة وتشغيل الفيديو» لإعادة المحاولة.', true);
+          }
+        });
+      }
+      studioVideoToggleAudioPanel();
+      studioLoadReadyEdfVideo(false);
+    });
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>

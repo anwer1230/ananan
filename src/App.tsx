@@ -4,26 +4,34 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Film,
   Play,
   Plus,
   RotateCcw,
+  Share2,
+  ShieldCheck,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import {
   ApiStateResponse,
   ArtifactInfo,
+  DetectorId,
   JobInput,
   ProjectFileInfo,
   RunResult,
   SchedulingMode,
+  SingleDetectorResult,
   SolutionStrategy,
+  UnifiedVerificationResult,
 } from './types';
 import { InteractiveGantt } from './components/InteractiveGantt';
 import { VerificationTables } from './components/VerificationTables';
 import { TerminalAndFiles } from './components/TerminalAndFiles';
+import { DetectorSubView, PlagiarismDetectorsSuite } from './components/PlagiarismDetectorsSuite';
+import { ShareReportModal } from './components/ShareReportModal';
 
-type WorkspaceTab = 'jobs' | 'gantt' | 'terminal' | 'report';
+type WorkspaceTab = 'jobs' | 'gantt' | 'terminal' | 'report' | 'detectors';
 type MenuKey = 'file' | 'edit' | 'view' | 'tools' | 'help';
 type NotificationTone = 'info' | 'success' | 'warning';
 
@@ -100,6 +108,27 @@ export default function App() {
   const [clockDisplay, setClockDisplay] = useState<string>('--:--:--');
   const [selectedJobIndex, setSelectedJobIndex] = useState<number>(0);
 
+  // Separate Desktop App Window: HTML to Video (MP4)
+  const [videoWindowOpen, setVideoWindowOpen] = useState<boolean>(false);
+  const [videoWindowMinimized, setVideoWindowMinimized] = useState<boolean>(false);
+  const [videoWindowMaximized, setVideoWindowMaximized] = useState<boolean>(false);
+  const [videoDragOffset, setVideoDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [activeDesktopWindow, setActiveDesktopWindow] = useState<'edf' | 'video'>('edf');
+  const videoDragRef = useRef<{ active: boolean; startX: number; startY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+  });
+  const videoIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const pendingAutoEdfVideoRef = useRef<Record<string, unknown> | null>(null);
+
+  // Real Plagiarism & AI Detectors State (ZeroGPT, Intenta, Getsolved)
+  const [detectorSubView, setDetectorSubView] = useState<DetectorSubView>('unified');
+  const [singleDetectorResults, setSingleDetectorResults] = useState<Partial<Record<DetectorId, SingleDetectorResult>>>({});
+  const [unifiedDetectorResult, setUnifiedDetectorResult] = useState<UnifiedVerificationResult | null>(null);
+  const [detectorLoadingTarget, setDetectorLoadingTarget] = useState<'all' | DetectorId | null>(null);
+  const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
+
   const showNotification = useCallback((message: string, tone: NotificationTone = 'info') => {
     setNotification({ message, tone });
   }, []);
@@ -157,13 +186,20 @@ export default function App() {
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (!dragRef.current.active) return;
-      const nx = Math.max(-180, Math.min(180, e.clientX - dragRef.current.startX));
-      const ny = Math.max(-60, Math.min(140, e.clientY - dragRef.current.startY));
-      setDragOffset({ x: nx, y: ny });
+      if (dragRef.current.active) {
+        const nx = Math.max(-180, Math.min(180, e.clientX - dragRef.current.startX));
+        const ny = Math.max(-60, Math.min(140, e.clientY - dragRef.current.startY));
+        setDragOffset({ x: nx, y: ny });
+      }
+      if (videoDragRef.current.active) {
+        const nx = Math.max(-180, Math.min(180, e.clientX - videoDragRef.current.startX));
+        const ny = Math.max(-60, Math.min(140, e.clientY - videoDragRef.current.startY));
+        setVideoDragOffset({ x: nx, y: ny });
+      }
     };
     const onUp = () => {
       dragRef.current.active = false;
+      videoDragRef.current.active = false;
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
@@ -174,10 +210,19 @@ export default function App() {
   }, []);
 
   const handleTitleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    setActiveDesktopWindow('edf');
     if ((e.target as HTMLElement).closest('button') || isMaximized || window.innerWidth < 768) return;
     dragRef.current.active = true;
     dragRef.current.startX = e.clientX - dragOffset.x;
     dragRef.current.startY = e.clientY - dragOffset.y;
+  };
+
+  const handleVideoTitleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    setActiveDesktopWindow('video');
+    if ((e.target as HTMLElement).closest('button') || videoWindowMaximized || window.innerWidth < 768) return;
+    videoDragRef.current.active = true;
+    videoDragRef.current.startX = e.clientX - videoDragOffset.x;
+    videoDragRef.current.startY = e.clientY - videoDragOffset.y;
   };
 
   const isDirty = useMemo(() => {
@@ -314,6 +359,138 @@ export default function App() {
     setIsClosed(false);
     setIsMinimized(false);
     setDragOffset({ x: 0, y: 0 });
+    setActiveDesktopWindow('edf');
+  };
+
+  const openVideoWindow = () => {
+    setVideoWindowOpen(true);
+    setVideoWindowMinimized(false);
+    setVideoDragOffset({ x: 0, y: 0 });
+    setActiveDesktopWindow('video');
+  };
+
+  const triggerLiveEdfVideoGeneration = () => {
+    const payload = {
+      jobs: jobsDraft,
+      baseCpus,
+      mode,
+      strategy,
+    };
+    const wasAlreadyOpen = videoWindowOpen;
+    openVideoWindow();
+    if (wasAlreadyOpen && videoIframeRef.current?.contentWindow) {
+      videoIframeRef.current.contentWindow.postMessage(
+        { type: 'GENERATE_EDF_LIVE_VIDEO', payload },
+        window.location.origin
+      );
+    } else {
+      pendingAutoEdfVideoRef.current = payload;
+    }
+    showNotification(
+      lang === 'ar'
+        ? 'جارٍ فتح استوديو الفيديو وبدء توليد فيديو HD (1080p) لبيئة عمل EDF الحالية...'
+        : 'Opening Video Studio to generate 1080p HD video of live EDF environment...',
+      'info'
+    );
+  };
+
+  const runSingleDetectorCheck = useCallback(
+    async (
+      detector: DetectorId,
+      source: 'report' | 'text' = 'report',
+      customText?: string,
+      sourceName?: string
+    ) => {
+      setDetectorLoadingTarget(detector);
+      setError(null);
+      try {
+        const res = await fetch(`/api/detectors/${detector}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            source === 'text'
+              ? { source: 'text', text: customText || '', sourceName }
+              : { source: 'report' }
+          ),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const result = data.result as SingleDetectorResult;
+        setSingleDetectorResults((prev) => ({ ...prev, [detector]: result }));
+        if (result.ok) {
+          showNotification(
+            lang === 'ar'
+              ? `تم فحص ${result.name}: نسبة الاقتباس ${result.overallScore}% (${result.flaggedExcerpts.length} مقاطع مُعلّمة).`
+              : `${result.name} check complete: ${result.overallScore}% detected (${result.flaggedExcerpts.length} flagged).`,
+            result.overallScore <= 5 ? 'success' : 'warning'
+          );
+        } else {
+          showNotification(result.error || `${result.name} failed`, 'warning');
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Detector check failed';
+        setError(msg);
+        showNotification(msg, 'warning');
+      } finally {
+        setDetectorLoadingTarget(null);
+      }
+    },
+    [lang, showNotification]
+  );
+
+  const runAllDetectorsCheck = useCallback(
+    async (source: 'report' | 'text' = 'report', customText?: string, sourceName?: string) => {
+      setDetectorLoadingTarget('all');
+      setError(null);
+      try {
+        const res = await fetch('/api/detectors/verify-all', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            source === 'text'
+              ? { source: 'text', text: customText || '', sourceName }
+              : { source: 'report' }
+          ),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const unified = data as UnifiedVerificationResult;
+        setUnifiedDetectorResult(unified);
+        setSingleDetectorResults((prev) => ({
+          ...prev,
+          zerogpt: unified.detectors.zerogpt,
+          intenta: unified.detectors.intenta,
+          getsolved: unified.detectors.getsolved,
+        }));
+        showNotification(
+          lang === 'ar'
+            ? `اكتمل الفحص الموحد: ZeroGPT (${unified.detectors.zerogpt.overallScore}%) · Intenta (${unified.detectors.intenta.overallScore}%) · Getsolved (${unified.detectors.getsolved.overallScore}%).`
+            : `Unified scan complete: ZeroGPT (${unified.detectors.zerogpt.overallScore}%) · Intenta (${unified.detectors.intenta.overallScore}%) · Getsolved (${unified.detectors.getsolved.overallScore}%).`,
+          'info'
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Unified verification failed';
+        setError(msg);
+        showNotification(msg, 'warning');
+      } finally {
+        setDetectorLoadingTarget(null);
+      }
+    },
+    [lang, showNotification]
+  );
+
+  const handleShareToSingleDetector = (detector: DetectorId) => {
+    restoreOrFocusWindow();
+    setActiveTab('detectors');
+    setDetectorSubView(detector);
+    void runSingleDetectorCheck(detector, 'report');
+  };
+
+  const handleShareToAllDetectors = () => {
+    restoreOrFocusWindow();
+    setActiveTab('detectors');
+    setDetectorSubView('unified');
+    void runAllDetectorsCheck('report');
   };
 
   const toggleMaximizeWindow = () => {
@@ -427,6 +604,36 @@ export default function App() {
             {isAr ? 'تشغيل EDF' : 'Run EDF'}
           </span>
         </button>
+        <button
+          type="button"
+          onClick={openVideoWindow}
+          className="group flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/15 active:bg-white/25 transition text-center focus:outline-none focus:ring-2 focus:ring-rose-400 cursor-pointer"
+          title={isAr ? 'فتح أداة تحويل HTML إلى فيديو (MP4)' : 'Open HTML to Video (MP4) Converter'}
+        >
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-rose-500 via-red-600 to-amber-600 shadow-lg flex items-center justify-center border border-white/30 group-hover:scale-105 transition">
+            <Film className="w-6 h-6 text-white" />
+          </div>
+          <span className="text-[11px] font-medium text-white/95 drop-shadow leading-tight">
+            {isAr ? 'تحويل HTML إلى فيديو' : 'HTML to Video'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            restoreOrFocusWindow();
+            setActiveTab('detectors');
+          }}
+          className="group flex flex-col items-center gap-1 p-2 rounded-xl hover:bg-white/15 active:bg-white/25 transition text-center focus:outline-none focus:ring-2 focus:ring-emerald-400 cursor-pointer"
+          title={isAr ? 'كاشفات الاقتباس (ZeroGPT / Intenta / Getsolved)' : 'Plagiarism Detectors (ZeroGPT / Intenta / Getsolved)'}
+        >
+          <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 via-teal-600 to-cyan-800 shadow-lg flex items-center justify-center border border-white/30 group-hover:scale-105 transition">
+            <ShieldCheck className="w-6 h-6 text-white" />
+          </div>
+          <span className="text-[11px] font-medium text-white/95 drop-shadow leading-tight">
+            {isAr ? 'فحص الاقتباس' : 'AI Detectors'}
+          </span>
+        </button>
       </aside>
 
       {/* منطقة عرض النافذة الرئيسية */}
@@ -435,8 +642,11 @@ export default function App() {
         {!isClosed && !isMinimized && (
           <section
             id="edfWindow"
+            onMouseDown={() => setActiveDesktopWindow('edf')}
             aria-label={isAr ? 'نافذة مجدول EDF' : 'EDF Real-Time Scheduler Window'}
             className={`window-shadow bg-edf-surface flex flex-col transition-all duration-150 overflow-hidden ${
+              activeDesktopWindow === 'edf' ? 'relative z-30' : 'relative z-20'
+            } ${
               isMaximized
                 ? 'max-w-none w-full min-h-[calc(100vh-56px)] rounded-none'
                 : 'w-full max-w-[1260px] rounded-xl min-h-[620px]'
@@ -773,6 +983,18 @@ export default function App() {
                       </span>
                       <span className="text-[11px] text-edf-muted">Gantt</span>
                     </button>
+                    <div className="my-1 border-t border-slate-200" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        triggerLiveEdfVideoGeneration();
+                      }}
+                      className="w-full px-3 py-1.5 text-start hover:bg-rose-50 text-rose-700 font-semibold flex items-center justify-between cursor-pointer"
+                    >
+                      <span>{isAr ? 'توليد فيديو للعمل الحالي (HD)' : 'Generate Current Work Video (HD)'}</span>
+                      <span className="text-[11px] text-rose-600 font-mono-tabular">MP4</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -794,14 +1016,14 @@ export default function App() {
                         showNotification(
                           isAr
                             ? 'مشروع نظم التشغيل: جدولة 10 مهام زمن حقيقي بخوارزمية EDF على 3 معالجات متماثلة مع توليد g_1.png و g_2.png وتقرير PDF من 7 صفحات (بما في ذلك صفحة الغلاف).'
-                            : 'OS Project: Real-time EDF scheduling for 10 jobs on 3 identical CPUs with real Python execution, PNG charts, and 7-page PDF deliverable (including cover page).',
+                            : 'OS Mini Project: Real-time EDF scheduling for 10 jobs on 3 identical CPUs with real Python execution, PNG charts, and 7-page PDF deliverable (including cover page).',
                           'info'
                         );
                         setOpenMenu(null);
                       }}
                       className="w-full px-3 py-1.5 text-start hover:bg-edf-surface flex items-center justify-between cursor-pointer"
                     >
-                      <span>{isAr ? 'حول مشروع EDF' : 'About EDF Project'}</span>
+                      <span>{isAr ? 'حول مشروع EDF' : 'About EDF Mini Project'}</span>
                       <span className="text-[11px] text-edf-muted font-mono-tabular">OS</span>
                     </button>
                     <button
@@ -886,7 +1108,29 @@ export default function App() {
                   className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 border border-slate-200 text-red-700 transition flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">PDF (7p)</span>
+                  <span className="hidden sm:inline">PDF (8p)</span>
+                </button>
+
+                {/* كاشفات الاقتباس */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('detectors')}
+                  title={isAr ? 'كاشفات الاقتباس الثلاثة (ZeroGPT / Intenta / Getsolved)' : 'Plagiarism & AI Detectors'}
+                  className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-800 transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{isAr ? 'كشف الاقتباس (3)' : 'Detectors (3)'}</span>
+                </button>
+
+                {/* توليد فيديو HD للعمل الحالي */}
+                <button
+                  type="button"
+                  onClick={triggerLiveEdfVideoGeneration}
+                  title={isAr ? 'توليد فيديو HD لبيئة عمل EDF الحالية ومخرجاتها فقط' : 'Generate 1080p HD Video of Current EDF Work'}
+                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 text-white border border-rose-700 shadow-xs transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  <Film className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'توليد فيديو للعمل الحالي (HD)' : 'EDF Video (HD)'}</span>
                 </button>
 
                 {/* تبديل اللغة */}
@@ -1007,7 +1251,8 @@ export default function App() {
                               { key: 'jobs' as WorkspaceTab, ar: '1. المسألة والإثبات والحل', en: '1. Jobs, Proof & Solution' },
                               { key: 'gantt' as WorkspaceTab, ar: '2. مخططات جانت والتحقق', en: '2. Gantt & Verification' },
                               { key: 'terminal' as WorkspaceTab, ar: '3. الطرفية والملفات', en: '3. Terminal & Files' },
-                              { key: 'report' as WorkspaceTab, ar: '4. التقرير PDF (7 صفحات)', en: '4. 7-Page PDF Report' },
+                              { key: 'report' as WorkspaceTab, ar: '4. التقرير PDF (8 صفحات)', en: '4. 8-Page PDF Report' },
+                              { key: 'detectors' as WorkspaceTab, ar: '5. فحص الاقتباس (3 أنظمة)', en: '5. Plagiarism Detectors (3)' },
                             ].map((item) => {
                               const active = activeTab === item.key;
                               return (
@@ -1177,6 +1422,21 @@ export default function App() {
                     <FileText className="w-4 h-4 text-red-700" />
                     <span>{isAr ? '4. التقرير النهائي (PDF)' : '4. Final PDF Report'}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'detectors'}
+                    onClick={() => setActiveTab('detectors')}
+                    className={`px-3.5 py-2 rounded-t-lg text-xs sm:text-[13px] flex items-center gap-2 shrink-0 cursor-pointer transition ${
+                      activeTab === 'detectors'
+                        ? 'font-semibold bg-white text-edf-navy border-t border-x border-edf-border -mb-px'
+                        : 'font-medium text-edf-muted hover:text-edf-text hover:bg-white/60'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                    <span>{isAr ? '5. كاشفات الاقتباس (3)' : '5. Plagiarism Detectors (3)'}</span>
+                  </button>
                 </div>
 
                 {/* بطاقات KPI العلوية داخل مساحة العمل */}
@@ -1293,7 +1553,7 @@ export default function App() {
                         <div className="font-semibold text-edf-navy">
                           {isAr
                             ? 'مشروع نظم التشغيل: جدولة مهام الزمن الحقيقي (EDF) على 3 معالجات متماثلة'
-                            : 'Operating Systems Project: Scheduling Real-Time Jobs with EDF on 3 CPUs'}
+                            : 'Operating Systems Mini Project: Scheduling Real-Time Jobs with EDF on 3 CPUs'}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -1664,14 +1924,14 @@ export default function App() {
                           <p className="text-[11px] text-edf-muted mt-0.5 font-mono-tabular">
                             {pdfArtifact
                               ? isAr
-                                ? `output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf · ${pdfArtifact.sizeHuman} · 7 صفحات (صفحة الغلاف، المسألة والإثبات، المحاولة 1 + g_1، الحل والمقارنة، إعادة الجدولة + g_2، الخلاصة التنفيذية)`
-                                : `output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf · ${pdfArtifact.sizeHuman} · 7 pages (Cover Page, Problem & Proof, Attempt 1 + g_1, Solution & Comparison, Reschedule + g_2, Executive Summary)`
+                                ? `output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf · ${pdfArtifact.sizeHuman} · 8 صفحات (الغلاف، المسألة والإثبات، المحاولة 1 + g_1، الحل والمقارنة، التتبع، إعادة الجدولة + g_2، الخلاصة)`
+                                : `output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf · ${pdfArtifact.sizeHuman} · 8 pages (Cover, Problem & Proof, Attempt 1 + g_1, Solution, Step Trace, Reschedule + g_2, Summary)`
                               : 'output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf'}
                           </p>
                         </div>
 
                         {pdfArtifact && (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <a
                               href={pdfArtifact.url}
                               target="_blank"
@@ -1681,6 +1941,14 @@ export default function App() {
                               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                               <span>{isAr ? 'فتح في نافذة مستقلة' : 'Open PDF'}</span>
                             </a>
+                            <button
+                              type="button"
+                              onClick={() => setShareModalOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Share2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'مشاركة التقرير' : 'Share Report'}</span>
+                            </button>
                             <a
                               href={`/api/output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf?download=1`}
                               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-edf-blue hover:bg-edf-navy rounded-lg transition whitespace-nowrap shrink-0"
@@ -1712,6 +1980,21 @@ export default function App() {
                         )}
                       </div>
                     </div>
+                  )}
+
+                  {/* محتوى التبويب 5: وظائف كشف الاقتباس الثلاث (ZeroGPT / Intenta / Getsolved) */}
+                  {activeTab === 'detectors' && (
+                    <PlagiarismDetectorsSuite
+                      lang={lang}
+                      subView={detectorSubView}
+                      onChangeSubView={setDetectorSubView}
+                      singleResults={singleDetectorResults}
+                      unifiedResult={unifiedDetectorResult}
+                      loadingTarget={detectorLoadingTarget}
+                      onRunSingle={runSingleDetectorCheck}
+                      onRunAll={runAllDetectorsCheck}
+                      onOpenShareModal={() => setShareModalOpen(true)}
+                    />
                   )}
                 </div>
               </div>
@@ -1754,7 +2037,7 @@ export default function App() {
         )}
 
         {/* بطاقة استعادة النافذة في حال إغلاقها */}
-        {isClosed && (
+        {isClosed && (!videoWindowOpen || videoWindowMinimized) && (
           <div className="max-w-md w-full bg-white/95 backdrop-blur rounded-2xl p-6 text-center shadow-2xl border border-white/40 space-y-4">
             <div className="w-12 h-12 rounded-xl bg-edf-blue text-white mx-auto flex items-center justify-center shadow">
               <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1779,11 +2062,125 @@ export default function App() {
           </div>
         )}
 
-        {isMinimized && !isClosed && (
+        {isMinimized && !isClosed && (!videoWindowOpen || videoWindowMinimized) && (
           <div className="text-center text-white/80 text-xs sm:text-sm bg-slate-900/60 border border-white/15 px-4 py-2.5 rounded-xl backdrop-blur">
             {isAr
               ? 'النافذة مصغرة — اضغط على EDF Real-Time Scheduler في شريط المهام بالأسفل لاستعادتها.'
               : 'Window minimized — click EDF Real-Time Scheduler on the bottom taskbar to restore.'}
+          </div>
+        )}
+
+        {/* نافذة برنامج تحويل HTML إلى فيديو (MP4) المنفصلة */}
+        {videoWindowOpen && !videoWindowMinimized && (
+          <div
+            className={`fixed inset-x-2 top-2 bottom-12 md:right-[118px] flex items-center justify-center pointer-events-none ${
+              activeDesktopWindow === 'video' ? 'z-40' : 'z-20'
+            }`}
+          >
+            <section
+              id="videoStudioWindow"
+              onMouseDown={() => setActiveDesktopWindow('video')}
+              aria-label={isAr ? 'نافذة تحويل HTML إلى فيديو (MP4)' : 'HTML to Video (MP4) Window'}
+              className={`pointer-events-auto window-shadow bg-slate-100 flex flex-col transition-all duration-150 overflow-hidden ${
+                videoWindowMaximized
+                  ? 'w-full h-full rounded-none'
+                  : 'w-full max-w-[1220px] h-[88vh] rounded-xl'
+              }`}
+              style={{
+                transform: videoWindowMaximized
+                  ? 'translate(0px, 0px)'
+                  : `translate(${videoDragOffset.x}px, ${videoDragOffset.y}px)`,
+              }}
+            >
+              <header
+                onMouseDown={handleVideoTitleMouseDown}
+                className="bg-gradient-to-r from-[#0f2942] via-[#1d4e89] to-[#008b94] text-white px-3 py-2 flex items-center justify-between gap-2 cursor-move select-none border-b border-white/15 shrink-0"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-6 h-6 rounded-md bg-rose-500/30 border border-rose-300/40 flex items-center justify-center shrink-0">
+                    <Film className="w-4 h-4 text-amber-300" />
+                  </div>
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="font-bold text-xs sm:text-sm tracking-wide truncate">
+                      {isAr ? 'تحويل HTML إلى فيديو (MP4)' : 'HTML to Video (MP4)'}
+                    </span>
+                    <span className="hidden sm:inline-block text-sky-200/80 text-xs">—</span>
+                    <span className="hidden sm:inline-block text-xs text-sky-100 truncate">
+                      FFmpeg + Neural Voice Studio
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setVideoWindowMinimized(true)}
+                    aria-label={isAr ? 'تصغير نافذة الفيديو' : 'Minimize Video Window'}
+                    title={isAr ? 'تصغير إلى شريط المهام' : 'Minimize'}
+                    className="w-7 h-7 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center transition cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoDragOffset({ x: 0, y: 0 });
+                      setVideoWindowMaximized((prev) => !prev);
+                    }}
+                    aria-label={isAr ? 'تكبير أو استعادة نافذة الفيديو' : 'Maximize Video Window'}
+                    title={isAr ? 'تكبير / استعادة' : 'Maximize / Restore'}
+                    className="w-7 h-7 rounded-md hover:bg-white/15 active:bg-white/25 flex items-center justify-center transition cursor-pointer"
+                  >
+                    {videoWindowMaximized ? (
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <rect x="7" y="4" width="13" height="13" rx="1.5" />
+                        <path d="M4 9v11h11" />
+                      </svg>
+                    ) : (
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <rect x="4" y="4" width="16" height="16" rx="2" />
+                      </svg>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setVideoWindowOpen(false)}
+                    aria-label={isAr ? 'إغلاق نافذة الفيديو' : 'Close Video Window'}
+                    title={isAr ? 'إغلاق النافذة' : 'Close'}
+                    className="w-7 h-7 rounded-md hover:bg-red-600 active:bg-red-700 flex items-center justify-center transition cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+              </header>
+
+              <iframe
+                ref={videoIframeRef}
+                onLoad={() => {
+                  if (pendingAutoEdfVideoRef.current && videoIframeRef.current?.contentWindow) {
+                    const payload = pendingAutoEdfVideoRef.current;
+                    pendingAutoEdfVideoRef.current = null;
+                    setTimeout(() => {
+                      videoIframeRef.current?.contentWindow?.postMessage(
+                        { type: 'GENERATE_EDF_LIVE_VIDEO', payload },
+                        window.location.origin
+                      );
+                    }, 150);
+                  }
+                }}
+                src="/html_to_video.html"
+                allow="microphone; autoplay"
+                title={isAr ? 'استوديو تحويل HTML إلى فيديو (MP4)' : 'HTML to Video (MP4) Studio'}
+                className="w-full flex-1 border-0 bg-[#f1f5f9]"
+              />
+            </section>
           </div>
         )}
       </main>
@@ -1805,10 +2202,28 @@ export default function App() {
           <button
             type="button"
             onClick={restoreOrFocusWindow}
-            className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 flex items-center gap-2 transition cursor-pointer"
+            className={`px-3 py-1 rounded-lg border flex items-center gap-2 transition cursor-pointer ${
+              activeDesktopWindow === 'edf' && !isClosed && !isMinimized
+                ? 'bg-white/20 border-sky-400/60'
+                : 'bg-white/10 hover:bg-white/20 border-white/20'
+            }`}
           >
             <span className={`w-2 h-2 rounded-full ${isClosed ? 'bg-slate-400' : 'bg-sky-400'}`} />
             <span>EDF Real-Time Scheduler</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openVideoWindow}
+            className={`px-3 py-1 rounded-lg border flex items-center gap-2 transition cursor-pointer ${
+              activeDesktopWindow === 'video' && videoWindowOpen && !videoWindowMinimized
+                ? 'bg-rose-600/35 border-rose-400/70'
+                : 'bg-white/10 hover:bg-white/20 border-white/20'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${videoWindowOpen ? 'bg-rose-400' : 'bg-slate-400'}`} />
+            <Film className="w-3.5 h-3.5 text-rose-300" />
+            <span>{isAr ? 'تحويل HTML إلى فيديو (MP4)' : 'HTML to Video (MP4)'}</span>
           </button>
         </div>
 
@@ -1818,6 +2233,16 @@ export default function App() {
             : 'Operating Systems Workbench — EDF Real-Time Scheduling (3 CPUs)'}
         </div>
       </div>
+
+      <ShareReportModal
+        open={shareModalOpen}
+        lang={lang}
+        reportName="EDF_Real_Time_Scheduling_3CPUs_Report.pdf"
+        reportUrl="/api/output/EDF_Real_Time_Scheduling_3CPUs_Report.pdf?download=1"
+        onClose={() => setShareModalOpen(false)}
+        onShareToSingleDetector={handleShareToSingleDetector}
+        onShareToAllDetectors={handleShareToAllDetectors}
+      />
     </div>
   );
 }

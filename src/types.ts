@@ -123,3 +123,65 @@ export function getContrastText(hex: string): string {
   const yiq = (r * 299 + g * 587 + b * 114) / 1000;
   return yiq >= 145 ? '#0f172a' : '#ffffff';
 }
+
+export type DetectorId = 'zerogpt' | 'intenta' | 'getsolved';
+
+export interface FlaggedExcerpt {
+  id: string;
+  detector: DetectorId;
+  page: number;
+  pageLabel: string;
+  text: string;
+  score: number;
+  reasons: string[];
+}
+
+export interface PageDetectionBreakdown {
+  page: number;
+  label: string;
+  wordCount: number;
+  score: number;
+  rawScore?: number;
+  flaggedCount: number;
+}
+
+export interface SingleDetectorResult {
+  detector: DetectorId;
+  name: string;
+  url: string;
+  ok: boolean;
+  error?: string;
+  checkedAt: string;
+  durationMs: number;
+  overallScore: number;
+  rawScore?: number;
+  humanScore: number;
+  totalWords: number;
+  aiWords?: number;
+  detectedLanguage?: string;
+  verdict: string;
+  flaggedExcerpts: FlaggedExcerpt[];
+  pageBreakdown: PageDetectionBreakdown[];
+  allSentences?: Array<{
+    page: number;
+    text: string;
+    score: number;
+    signals: string[];
+  }>;
+}
+
+export interface UnifiedVerificationResult {
+  sourceName: string;
+  totalPages: number;
+  analyzedPages: number;
+  totalWords: number;
+  totalChars: number;
+  checkedAt: string;
+  durationMs: number;
+  detectors: {
+    zerogpt: SingleDetectorResult;
+    intenta: SingleDetectorResult;
+    getsolved: SingleDetectorResult;
+  };
+}
+

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Operating Systems Project
+Operating Systems Mini Project
 Title: Scheduling Real-Time Jobs with Earliest-Deadline-First (EDF) on 3 Identical CPUs
 """
 import argparse
